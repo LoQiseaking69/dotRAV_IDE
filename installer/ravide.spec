@@ -11,6 +11,9 @@ from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, collect_submodules
 
+sys.path.insert(0, str(Path(SPECPATH).resolve().parent / "tools"))
+from license_guard import GPL_ONLY_QT, is_gpl_only_qt  # noqa: E402
+
 ROOT = Path(SPECPATH).resolve().parent
 STAGE = ROOT / "build" / "toolchain"
 WIN = sys.platform == "win32"
@@ -20,6 +23,9 @@ datas = [
     (str(ROOT / "models"), "models"),
     (str(ROOT / "workspace"), "workspace"),
     (str(ROOT / "gui" / "styles.py"), "gui"),
+    # LGPL v3 notices for Qt / PySide6 and the other third-party licenses (Help ▸ Open-Source Licenses)
+    (str(ROOT / "THIRD_PARTY_NOTICES.md"), "."),
+    (str(ROOT / "licenses"), "licenses"),
 ]
 if STAGE.is_dir():
     datas.append((str(STAGE), "toolchain"))
@@ -47,12 +53,28 @@ a = Analysis(
         "gui.ide.machine_view", "gui.ide.run_manager", "gui.ide.theme", "gui.ide.highlighter",
         "gui.ide.userdata", "gui.main_window", "tulpa_bridge.cosim_server", "tulpa_bridge.runner",
         "tulpa_bridge.lsp_client", "pyqtgraph", "numpy",
-    ] + collect_submodules("OpenGL.platform") + collect_submodules("OpenGL.arrays")
+        "gui.ide.activity", "gui.ide.ai_chat", "gui.ide.icons", "tulpa_bridge.ai_client", "tulpa_bridge.credentials",
+        "PySide6.QtSvg", "keyring", "keyring.backends",
+    ] + collect_submodules("keyring.backends")
+      + (["win32ctypes", "win32ctypes.core", "win32ctypes.pywin32"] if WIN else []) + collect_submodules("OpenGL.platform") + collect_submodules("OpenGL.arrays")
       + collect_submodules("mujoco.egl") + collect_submodules("mujoco.osmesa") + collect_submodules("mujoco.glfw")
       + collect_submodules("mujoco.rendering") + collect_submodules("glfw") + ["physics_engine.gl_backend"],
-    excludes=["tkinter", "matplotlib", "pandas", "scipy", "cv2", "IPython", "pytest"],
+    # PyQt is GPL/commercial-only: never bundle it, even if it happens to be installed on the build
+    # machine (pyqtgraph would otherwise pick it up). Qt modules that the open-source edition offers
+    # only under the GPL are excluded too; tools/license_guard.py --bundle double-checks the output.
+    excludes=["tkinter", "matplotlib", "pandas", "scipy", "cv2", "IPython", "pytest",
+              "PyQt5", "PyQt6", "PyQt5.sip", "PyQt6.sip", "sip"]
+             + [f"PySide6.{m}" for m in GPL_ONLY_QT],
     noarchive=False,
 )
+# PyInstaller's Qt hook collects every platform-input-context plugin, which drags in Qt Virtual
+# Keyboard (GPL-only in Qt's open-source edition). Drop all GPL-only Qt files from the bundle;
+# tools/license_guard.py --bundle verifies the result in the build script.
+_dropped = [e[0] for e in a.binaries + a.datas if is_gpl_only_qt(e[0])]
+a.binaries = [e for e in a.binaries if not is_gpl_only_qt(e[0])]
+a.datas = [e for e in a.datas if not is_gpl_only_qt(e[0])]
+if _dropped:
+    print("license: dropped GPL-only Qt files:", ", ".join(sorted(set(_dropped))), file=sys.stderr)
 pyz = PYZ(a.pure)
 
 icon = str(ROOT / "assets" / "logo" / "ravide.ico")

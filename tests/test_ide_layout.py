@@ -1,0 +1,84 @@
+"""Activity bar, side bar, Tulpa AI column and layout persistence in the real IDE window."""
+
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("mujoco")
+ROOT = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture
+def window(qtbot, tmp_path, monkeypatch):
+    from PySide6.QtCore import QSettings
+    # QSettings(org, app) uses the native format; on Linux/macOS CI that is a file we can redirect
+    for fmt in (QSettings.NativeFormat, QSettings.IniFormat):
+        QSettings.setPath(fmt, QSettings.UserScope, str(tmp_path))
+    monkeypatch.delenv("TULPA_AI_API_KEY", raising=False)
+    from gui.ide.window import IdeWindow
+    w = IdeWindow(project=str(ROOT / "workspace" / "morty"))
+    qtbot.addWidget(w)
+    w.resize(1500, 900)
+    w.show()
+    qtbot.waitExposed(w)
+    yield w
+    w.ai.shutdown()
+    w.search.shutdown()
+
+
+def test_activity_bar_drives_side_bar(window, qtbot):
+    a = window.activity
+    assert set(a.buttons) >= {"explorer", "search", "run", "sim", "ai", "panel", "settings"}
+    assert window.d_side.isVisible() and a.current == "explorer"
+    a.buttons["search"].click()
+    assert a.current == "search" and window.sidebar.stack.currentWidget() is window.search
+    a.buttons["search"].click()                       # clicking the active view collapses
+    assert not window.d_side.isVisible() and a.current is None
+    a.buttons["run"].click()                          # any view re-opens it
+    assert window.d_side.isVisible() and window.sidebar.stack.currentWidget() is window.runpanel
+    assert window.runpanel.configs.count() == window.config_combo.count()
+
+
+def test_ai_column_is_collapsible(window, qtbot):
+    assert window.d_ai.isVisible() and window.activity.buttons["ai"].isChecked()
+    # the chat sits to the right of the simulator column
+    assert window.d_ai.geometry().left() >= window.d_sim.geometry().right()
+    window.toggle_ai()
+    assert not window.d_ai.isVisible() and not window.activity.buttons["ai"].isChecked()
+    window.activity.buttons["ai"].click()
+    assert window.d_ai.isVisible()
+    window.ai.collapse_requested.emit()
+    assert not window.d_ai.isVisible()
+
+
+def test_toggles_and_layout_persist(window, qtbot, tmp_path):
+    window.activity.buttons["panel"].click()
+    assert not window.d_console.isVisible()
+    window.toggle_panel()
+    assert window.d_console.isVisible()
+    window.toggle_ai()
+    window._save_layout()
+    from gui.ide.window import IdeWindow
+    w2 = IdeWindow(project=str(ROOT / "workspace" / "morty"))
+    qtbot.addWidget(w2)
+    w2.show()
+    qtbot.waitExposed(w2)
+    assert not w2.d_ai.isVisible() and not w2.activity.buttons["ai"].isChecked()
+    w2.reset_layout()
+    assert w2.d_ai.isVisible() and w2.d_side.isVisible()
+    w2.ai.shutdown()
+    w2.search.shutdown()
+
+
+def test_ai_context_and_apply(window, tmp_path):
+    ed = window.editor()
+    assert ed is not None
+    c = window._ai_context()
+    assert c["file"] == ed.path and c["text"] == ed.toPlainText() and c["project_name"]
+    assert any(p.endswith("main.rav") for p in c["open_files"])
+    before = ed.toPlainText()
+    assert window._ai_apply(Path(ed.path).resolve(), "print(1)\n")
+    assert ed.toPlainText() == "print(1)\n" and ed.document().isModified()
+    ed.undo()
+    assert ed.toPlainText() == before
+    ed.document().setModified(False)

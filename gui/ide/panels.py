@@ -132,6 +132,21 @@ class ProblemsPanel(QTreeWidget):
     def count(self) -> int:
         return sum(len(v) for v in self._by_file.values())
 
+    def items_for(self, path: Optional[str]) -> list[str]:
+        """'line N: message' strings for one file (used to brief Tulpa AI)."""
+        if not path:
+            return []
+        out = []
+        for f, ds in self._by_file.items():
+            try:
+                same = Path(f).resolve() == Path(path).resolve()
+            except OSError:
+                same = f == path
+            if same:
+                for d in ds:
+                    out.append(f"line {d['range']['start']['line'] + 1}: {d.get('message', '')}")
+        return out
+
 
 class ProofsPanel(QTreeWidget):
     """Results of `tulpa prove`: one row per obligation, grouped by function."""
