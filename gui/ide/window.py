@@ -1323,13 +1323,16 @@ class IdeWindow(QMainWindow):
     def _restore_layout(self) -> None:
         self._default_state = self.saveState(self.LAYOUT_VERSION)
         geo, state = self.settings.value("window/geometry"), self.settings.value("window/state")
+        restored = False
         try:
             if geo is not None:
-                self.restoreGeometry(geo)
+                restored = bool(self.restoreGeometry(geo)) and self._on_a_screen()
             if state is not None:
                 self.restoreState(state, self.LAYOUT_VERSION)
         except (TypeError, ValueError):
-            pass
+            restored = False
+        if not restored:
+            self.place_centered()
         side = self.settings.value("window/side", "explorer")
         if side in self.sidebar.pages:
             self.d_side.setWindowTitle(self.sidebar.show_page(side))
@@ -1339,8 +1342,59 @@ class IdeWindow(QMainWindow):
         self.activity.set_toggle_checked("sim", self._sim_shown())
         self.activity.set_toggle_checked("panel", self._panel_shown())
 
+    # first launch (e.g. right after the installer): a comfortable window centred on the screen,
+    # with a visible margin around it — not maximised, not edge to edge
+    WINDOW_FRACTION = 0.84
+    MAX_SIZE = (1720, 1060)
+    MIN_SIZE = (1024, 680)
+
+    def _target_screen(self):
+        from PySide6.QtGui import QCursor, QGuiApplication
+        return QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
+
+    def place_centered(self) -> None:
+        scr = self._target_screen()
+        if scr is None:
+            self.resize(1440, 900)
+            return
+        avail = scr.availableGeometry()                      # excludes the taskbar
+        w = int(min(self.MAX_SIZE[0], max(min(self.MIN_SIZE[0], avail.width()), avail.width() * self.WINDOW_FRACTION)))
+        h = int(min(self.MAX_SIZE[1], max(min(self.MIN_SIZE[1], avail.height()), avail.height() * self.WINDOW_FRACTION)))
+        if self.isMaximized() or self.isFullScreen():
+            self.showNormal()
+        self.resize(w, h)
+        # centre the frame (title bar included) once the native frame size is known
+        fw = self.frameGeometry().width() - self.geometry().width()
+        fh = self.frameGeometry().height() - self.geometry().height()
+        w, h = self.width(), self.height()                   # after the minimum-size clamp
+        x = avail.x() + (avail.width() - (w + fw)) // 2
+        y = avail.y() + (avail.height() - (h + fh)) // 2
+        # on a screen smaller than the window's minimum size, keep the title bar reachable
+        self.move(max(avail.x(), x), max(avail.y(), y))
+
+    def _on_a_screen(self) -> bool:
+        """False when the saved geometry is off every monitor (e.g. a display was unplugged)."""
+        from PySide6.QtGui import QGuiApplication
+        g = self.frameGeometry()
+        title = g.adjusted(0, 0, 0, -(g.height() - 40))      # the title bar strip must be reachable
+        for scr in QGuiApplication.screens():
+            a = scr.availableGeometry()
+            inter = a.intersected(title)
+            if inter.width() >= 120 and inter.height() >= 20 and g.width() <= a.width() + 16:
+                return True
+        return False
+
+    def showEvent(self, e) -> None:  # noqa: N802
+        super().showEvent(e)
+        if not getattr(self, "_placed", False):
+            self._placed = True
+            if self.settings.value("window/geometry") is None:
+                # the native frame exists now: centre again with the real title-bar size
+                QTimer.singleShot(0, self.place_centered)
+
     def reset_layout(self) -> None:
         self.restoreState(self._default_state, self.LAYOUT_VERSION)
+        self.place_centered()
         for d in (self.d_side, self.d_ai, *self._sim_docks(), *self._panel_docks()):
             d.show()
         self.d_sim.raise_()

@@ -82,3 +82,25 @@ def test_ai_context_and_apply(window, tmp_path):
     ed.undo()
     assert ed.toPlainText() == before
     ed.document().setModified(False)
+
+
+def test_first_launch_is_centred_with_margin(window, qtbot):
+    from PySide6.QtGui import QGuiApplication
+    window.settings.remove("window/geometry")
+    window.place_centered()
+    avail = (QGuiApplication.screenAt(window.frameGeometry().center()) or QGuiApplication.primaryScreen()).availableGeometry()
+    g = window.frameGeometry()
+    assert avail.contains(g)
+    left, right = g.left() - avail.left(), avail.right() - g.right()
+    top, bottom = g.top() - avail.top(), avail.bottom() - g.bottom()
+    assert abs(left - right) <= 2 and abs(top - bottom) <= 2          # centred
+    if avail.width() >= 1280:
+        assert left >= avail.width() * 0.05 and top >= avail.height() * 0.05   # visible margin
+    assert g.width() <= window.MAX_SIZE[0] + 16
+
+
+def test_offscreen_saved_geometry_is_recentred(window, qtbot):
+    window.move(-20000, -20000)
+    assert not window._on_a_screen()
+    window.place_centered()
+    assert window._on_a_screen()
