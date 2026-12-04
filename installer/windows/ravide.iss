@@ -54,6 +54,8 @@ UninstallDisplayName={#AppName} {#AppVersion}
 Compression=lzma2/ultra64
 SolidCompression=yes
 LZMANumBlockThreads=4
+; compress in Inno's 64-bit helper (islzma64.exe): 32-bit ISCC runs out of address space on this bundle
+LZMAUseSeparateProcess=yes
 ; ── look & feel ──
 WizardStyle=modern
 WizardSizePercent=110,110

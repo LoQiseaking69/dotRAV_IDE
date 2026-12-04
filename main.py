@@ -15,6 +15,11 @@ import pathlib
 import sys
 from logging.handlers import RotatingFileHandler
 
+# Qt binding: PySide6 (LGPL) only. pyqtgraph and qtpy-style shims would otherwise pick PyQt if it
+# is installed on the machine, which is GPL/commercial and must never be loaded by this product.
+os.environ["PYQTGRAPH_QT_LIB"] = "PySide6"
+os.environ["QT_API"] = "pyside6"
+
 # Pick MuJoCo's GL backend before mujoco is imported anywhere.
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from physics_engine import gl_backend  # noqa: E402
