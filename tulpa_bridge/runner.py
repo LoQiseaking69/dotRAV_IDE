@@ -43,6 +43,7 @@ class TulpaProcess:
         self.on_stderr = on_stderr or (lambda s: print(s, file=sys.stderr, flush=True))
         self.on_telemetry = on_telemetry
         self.proc: Optional[subprocess.Popen] = None
+        self._pumps: list[threading.Thread] = []
 
     def start(self) -> "TulpaProcess":
         flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
@@ -51,8 +52,10 @@ class TulpaProcess:
                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                      text=True, encoding="utf-8", errors="replace", bufsize=1,
                                      creationflags=flags)
-        threading.Thread(target=self._pump, args=(self.proc.stdout, True), daemon=True).start()
-        threading.Thread(target=self._pump, args=(self.proc.stderr, False), daemon=True).start()
+        self._pumps = [threading.Thread(target=self._pump, args=(self.proc.stdout, True), daemon=True),
+                       threading.Thread(target=self._pump, args=(self.proc.stderr, False), daemon=True)]
+        for t in self._pumps:
+            t.start()
         return self
 
     def _pump(self, stream, is_out: bool) -> None:
@@ -70,8 +73,14 @@ class TulpaProcess:
         stream.close()
 
     def wait(self, timeout: Optional[float] = None) -> int:
+        """Waits for the process *and* for its output to be delivered. Returning while the pump
+        threads still print truncated the output and could crash the interpreter at shutdown
+        ("could not acquire lock for <stdout> at interpreter shutdown")."""
         assert self.proc is not None
-        return self.proc.wait(timeout)
+        rc = self.proc.wait(timeout)
+        for t in self._pumps:
+            t.join(timeout=10)
+        return rc
 
     def kill(self) -> None:
         if self.proc and self.proc.poll() is None:
