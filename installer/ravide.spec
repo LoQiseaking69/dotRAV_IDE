@@ -70,9 +70,16 @@ a = Analysis(
 # PyInstaller's Qt hook collects every platform-input-context plugin, which drags in Qt Virtual
 # Keyboard (GPL-only in Qt's open-source edition). Drop all GPL-only Qt files from the bundle;
 # tools/license_guard.py --bundle verifies the result in the build script.
-_dropped = [e[0] for e in a.binaries + a.datas if is_gpl_only_qt(e[0])]
-a.binaries = [e for e in a.binaries if not is_gpl_only_qt(e[0])]
-a.datas = [e for e in a.datas if not is_gpl_only_qt(e[0])]
+# Qt 6.7+ uses the ICU that ships with Windows 10 1903+ (system32\icuuc.dll); never bundle a copy
+# that happened to be found on the build machine.
+def _excluded(dest: str) -> bool:
+    n = Path(dest).name.lower()
+    return is_gpl_only_qt(dest) or n in ("icuuc.dll", "icuin.dll", "icu.dll")
+
+
+_dropped = [e[0] for e in a.binaries + a.datas if _excluded(e[0])]
+a.binaries = [e for e in a.binaries if not _excluded(e[0])]
+a.datas = [e for e in a.datas if not _excluded(e[0])]
 if _dropped:
     print("license: dropped GPL-only Qt files:", ", ".join(sorted(set(_dropped))), file=sys.stderr)
 pyz = PYZ(a.pure)
