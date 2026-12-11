@@ -1280,6 +1280,7 @@ class IdeWindow(QMainWindow):
 
     def _packages_changed(self) -> None:
         # dependencies changed on disk: refresh the tree and restart the language server so imports resolve
+        self.packages.invalidate()
         if self.project_dir:
             self.tree.set_root(self.project_dir, self.project.get("name"))
         for i in range(self.tabs.count()):

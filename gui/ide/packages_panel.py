@@ -378,6 +378,13 @@ class PackagesView(QWidget):
         if self.isVisible():
             self.activate()
 
+    def invalidate(self) -> None:
+        """Dependencies changed elsewhere (a package tab): reload Installed when it's next shown."""
+        self._loaded.discard("installed")
+        if self.sections.currentIndex() == 1 and self.isVisible():
+            self._loaded.add("installed")
+            self.refresh_installed()
+
     def refresh(self) -> None:
         why = self.client.available()
         if why:
@@ -577,7 +584,7 @@ class PackagesView(QWidget):
         self.inst_summary.setText(f"tulpa pkg {label}…")
 
         def ok(r: Result) -> None:
-            last = (r.data or "").strip().splitlines()
+            last = [ln.strip() for ln in (r.data or "").strip().splitlines() if ln.strip()]
             self.status.emit(last[-1] if last else f"{label}: done")
             self.banner.show_message(last[-1] if last else f"{label}: done", "ok")
             self.changed.emit()
@@ -828,7 +835,7 @@ class PackageDetail(QWidget):
         self.banner.show_message(f"tulpa pkg {label}…", "info")
 
         def ok(r: Result) -> None:
-            lines = (r.data or "").strip().splitlines()
+            lines = [ln.strip() for ln in (r.data or "").strip().splitlines() if ln.strip()]
             self.banner.show_message(lines[-1] if lines else "done", "ok")
             self.changed.emit()
             self._set_actions()
