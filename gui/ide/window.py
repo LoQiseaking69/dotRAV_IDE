@@ -150,7 +150,7 @@ class SimPanel(QWidget):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
         self.view = ObjectRenderer(simulation)
-        self.view.setMinimumSize(360, 300)
+        self.view.setMinimumSize(280, 200)
         lay.addWidget(self.view, 1)
         bar = QHBoxLayout()
         bar.setContentsMargins(8, 6, 8, 6)
@@ -166,13 +166,19 @@ class SimPanel(QWidget):
         frame.clicked.connect(lambda: (self.cam.setCurrentIndex(0), self.view.frame_model()))
         bar.addWidget(frame)
         lay.addLayout(bar)
+        # shove controls: label + a 2×2 pad, so the column stays narrow enough for small screens
         push = QHBoxLayout()
         push.setContentsMargins(8, 0, 8, 8)
-        push.addWidget(QLabel("Shove pelvis:"))
-        for label, f in [("◀ back", (-120, 0, 0)), ("fwd ▶", (120, 0, 0)), ("▲ left", (0, 130, 0)), ("right ▼", (0, -130, 0))]:
+        push.addWidget(QLabel("Shove pelvis:"), 0, Qt.AlignTop)
+        pad = QGridLayout()
+        pad.setHorizontalSpacing(4)
+        pad.setVerticalSpacing(4)
+        for i, (label, f) in enumerate([("◀ back", (-120, 0, 0)), ("fwd ▶", (120, 0, 0)),
+                                        ("▲ left", (0, 130, 0)), ("right ▼", (0, -130, 0))]):
             b = QPushButton(label)
             b.clicked.connect(lambda _=False, f=f: self._push(f))
-            push.addWidget(b)
+            pad.addWidget(b, i // 2, i % 2)
+        push.addLayout(pad)
         push.addStretch()
         lay.addLayout(push)
         simulation.model_loaded.connect(self._cams)
@@ -507,7 +513,7 @@ class IdeWindow(QMainWindow):
         tb.setMovable(False)
         tb.setIconSize(QSize(18, 18))
         self.config_combo = QComboBox()
-        self.config_combo.setMinimumWidth(260)
+        self.config_combo.setMinimumWidth(190)
         self.config_combo.setToolTip("Run target: the file in the editor, or one of the project's run configurations")
         self.config_combo.addItem("Current file", None)
         tb.addWidget(self.config_combo)
@@ -1444,6 +1450,7 @@ class IdeWindow(QMainWindow):
             restored = False
         if not restored:
             self.place_centered()
+            self.fit_layout_to_screen()
         side = self.settings.value("window/side", "explorer")
         if side in self.sidebar.pages:
             self.d_side.setWindowTitle(self.sidebar.show_page(side))
@@ -1459,6 +1466,45 @@ class IdeWindow(QMainWindow):
     MAX_SIZE = (1720, 1060)
     MIN_SIZE = (1024, 680)
 
+    # below these sizes the window opens maximised: a margin around it would only cost editor space
+    COMPACT_BELOW = (1440, 860)
+    # the simulator column opens on its own only when the editor still gets a usable width
+    SIM_COLUMN_FROM = 1560
+
+    def _avail(self):
+        scr = self._target_screen()
+        return scr.availableGeometry() if scr is not None else None
+
+    def fit_layout_to_screen(self) -> None:
+        """First launch / Reset Layout: proportion the columns to the screen so the editor stays the
+        main area. On smaller screens the simulator starts closed (one click on the activity bar
+        opens it) and Tulpa AI and the side bar take narrower columns."""
+        avail = self._avail()
+        if avail is None:
+            return
+        aw, ah = avail.width(), avail.height()
+        if self.isVisible() and not self.isMaximized():
+            aw, ah = min(aw, self.width()), min(ah, self.height())
+        sim = aw >= self.SIM_COLUMN_FROM
+        for d in self._sim_docks():
+            d.setVisible(sim)
+        if sim:
+            self.d_sim.raise_()
+        side_w = max(200, min(270, int(aw * 0.17)))
+        ai_w = max(260, min(360, int(aw * 0.23)))
+        docks, widths = [self.d_side, self.d_ai], [side_w, ai_w]
+        if sim:
+            docks.append(self.d_sim)
+            widths.append(max(360, min(460, int(aw * 0.24))))
+        self.resizeDocks(docks, widths, Qt.Horizontal)
+        self.resizeDocks([self.d_console], [max(150, min(250, int(ah * 0.24)))], Qt.Vertical)
+        # whatever is left open must fit: drop the side bar before anything else on tiny screens
+        if self.minimumSizeHint().width() > aw and self.d_side.isVisible():
+            self.d_side.hide()
+        self.activity.set_toggle_checked("sim", self._sim_shown())
+        self.activity.set_toggle_checked("ai", self.d_ai.isVisible())
+        self.activity.select(self.activity.current if self.d_side.isVisible() else None)
+
     def _target_screen(self):
         from PySide6.QtGui import QCursor, QGuiApplication
         return QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
@@ -1469,6 +1515,15 @@ class IdeWindow(QMainWindow):
             self.resize(1440, 900)
             return
         avail = scr.availableGeometry()                      # excludes the taskbar
+        if avail.width() < self.COMPACT_BELOW[0] or avail.height() < self.COMPACT_BELOW[1]:
+            # small screen (laptop, VM window): use all of it, like any native app would
+            self.resize(min(self.width(), avail.width()), min(self.height(), avail.height()))
+            self.move(avail.topLeft())
+            if self.isVisible():
+                self.showMaximized()
+            else:
+                self.setWindowState(self.windowState() | Qt.WindowMaximized)
+            return
         w = int(min(self.MAX_SIZE[0], max(min(self.MIN_SIZE[0], avail.width()), avail.width() * self.WINDOW_FRACTION)))
         h = int(min(self.MAX_SIZE[1], max(min(self.MIN_SIZE[1], avail.height()), avail.height() * self.WINDOW_FRACTION)))
         if self.isMaximized() or self.isFullScreen():
@@ -1500,12 +1555,13 @@ class IdeWindow(QMainWindow):
         if not getattr(self, "_placed", False):
             self._placed = True
             if self.settings.value("window/geometry") is None:
-                # the native frame exists now: centre again with the real title-bar size
+                # the native frame exists now: place again with the real title-bar size, then
+                # proportion the columns to the window's final size
                 QTimer.singleShot(0, self.place_centered)
+                QTimer.singleShot(60, self.fit_layout_to_screen)
 
     def reset_layout(self) -> None:
         self.restoreState(self._default_state, self.LAYOUT_VERSION)
-        self.place_centered()
         for d in (self.d_side, self.d_ai, *self._sim_docks(), *self._panel_docks()):
             d.show()
         self.d_sim.raise_()
@@ -1515,6 +1571,8 @@ class IdeWindow(QMainWindow):
         self.a_activity.setChecked(True)
         for k in ("ai", "sim", "panel"):
             self.activity.set_toggle_checked(k, True)
+        self.place_centered()
+        self.fit_layout_to_screen()
 
     # ------------------------------------------------------------------ Tulpa AI glue
     def _ai_context(self, light: bool = False) -> dict:

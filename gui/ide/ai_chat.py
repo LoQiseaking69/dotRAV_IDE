@@ -256,7 +256,7 @@ class AiChatPanel(QWidget):
         self._changes: list[dict] = []
         self._render_timer = QTimer(self, singleShot=True, interval=60, timeout=self._render)
 
-        self.setMinimumWidth(300)
+        self.setMinimumWidth(260)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)

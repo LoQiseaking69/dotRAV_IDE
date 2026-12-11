@@ -104,3 +104,24 @@ def test_offscreen_saved_geometry_is_recentred(window, qtbot):
     assert not window._on_a_screen()
     window.place_centered()
     assert window._on_a_screen()
+
+
+def test_window_fits_small_screens(window, qtbot):
+    # never wider than a 1024×768 screen, whatever is open
+    hint = window.minimumSizeHint()
+    assert hint.width() <= 1024 and hint.height() <= 700
+    from PySide6.QtCore import QRect
+
+    class Small:                                        # a 1280×800 laptop / VM screen
+        def availableGeometry(self):
+            return QRect(0, 0, 1280, 760)
+
+    window._target_screen = lambda: Small()
+    window.reset_layout()
+    qtbot.wait(50)
+    assert window.isMaximized()
+    assert not window._sim_shown()                      # simulator starts closed: one click away
+    assert window.d_ai.isVisible()                      # Tulpa AI stays open
+    assert window.activity.buttons["sim"].isChecked() is False
+    window._activity_toggle("sim", True)                # and opens from the activity bar
+    assert window._sim_shown()

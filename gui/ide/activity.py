@@ -123,6 +123,8 @@ class SideBar(QWidget):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
         self.stack = QStackedWidget()
+        # size to the page on show, not to the widest page (Packages), so the side bar can stay narrow
+        self.stack.currentChanged.connect(self._size_to_current)
         lay.addWidget(self.stack)
         self.pages: dict[str, int] = {}
         self.titles: dict[str, str] = {}
@@ -130,10 +132,21 @@ class SideBar(QWidget):
     def add_page(self, key: str, title: str, w: QWidget) -> None:
         self.pages[key] = self.stack.addWidget(w)
         self.titles[key] = title
+        self._size_to_current(self.stack.currentIndex())
 
     def show_page(self, key: str) -> str:
         self.stack.setCurrentIndex(self.pages[key])
         return self.titles[key]
+
+    def _size_to_current(self, index: int) -> None:
+        from PySide6.QtWidgets import QSizePolicy
+        for i in range(self.stack.count()):
+            w = self.stack.widget(i)
+            pol = QSizePolicy.Preferred if i == index else QSizePolicy.Ignored
+            w.setSizePolicy(pol, pol)
+            if i == index:
+                w.adjustSize()
+        self.stack.updateGeometry()
 
 
 def section_header(text: str) -> QLabel:

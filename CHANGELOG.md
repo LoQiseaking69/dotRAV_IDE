@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.7.1 (2026-12-11)
+
+- **Fits the screen on launch.** On a screen smaller than 1440×860 (a laptop, a VM window) the IDE
+  opens maximised to the screen's work area instead of a fixed size; on larger screens it opens
+  centred at 84 % as before. The columns are proportioned to the window so the editor stays the main
+  area: the simulator column opens on its own only when the window is at least 1560 px wide
+  (otherwise it is one click away on the activity bar), and the side bar and Tulpa AI take narrower
+  columns on smaller screens. Reset Layout applies the same rules.
+- Smaller minimum widths (Tulpa AI 260 px, 3-D view 280×200, run-target box 190 px): the window's
+  minimum width drops from 1202 px to 744 px, so it never opens wider than a 1024×768 screen.
+
 ## 2.7.0 (2026-12-11)
 
 - **Packages view** (activity bar, `Ctrl+Shift+X`): browse and search the Tulpa package registry
