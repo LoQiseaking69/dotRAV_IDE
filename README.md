@@ -140,6 +140,10 @@ tools/                 brand-asset renderer, headless IDE smoke test
 tests/                 pytest: engine, file loader, telemetry/VCD, Tulpa co-sim end-to-end, native/firmware run kinds
 ```
 
+## Tulpa on GitHub
+
+GitHub does not highlight Tulpa natively yet. This repository's `.gitattributes` highlights `.rav` and `.tlp` files with Python's grammar as a stopgap and keeps them out of the language bar. The Tulpa TextMate grammar, the prepared Linguist entry and the upstream status are documented in [Tulpa's `docs/linguist.md`](https://github.com/LoQiseaking69/Tulpa/blob/main/docs/linguist.md).
+
 ## Tests
 
 ```bash
