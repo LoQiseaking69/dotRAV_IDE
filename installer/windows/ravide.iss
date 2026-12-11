@@ -85,7 +85,7 @@ en.CompTulpa=Tulpa toolchain (tulpa compiler, VM, language server, std/ librarie
 en.CompVSCode=Tulpa extension for Visual Studio Code (if VS Code is installed)
 en.TaskDesktop=Create a &desktop shortcut
 en.TaskPath=Add the &tulpa command to PATH
-en.TaskAssoc=Open &.rav / .tlp Tulpa files with .RAV IDE
+en.TaskAssoc=Open &.rav / .tulpa Tulpa files with .RAV IDE
 en.GroupIntegration=System integration:
 en.LaunchMorty=Open the Morty sample project
 en.Uninstalling=Removing tulpa from PATH...
@@ -114,8 +114,9 @@ Name: "{autoprograms}\{#AppName} (classic viewer)"; Filename: "{app}\{#AppExe}";
 Name: "{autodesktop}\{#AppName}";                Filename: "{app}\{#AppExe}"; IconFilename: "{app}\ravide.ico"; Tasks: desktopicon
 
 [Registry]
-; .rav / .tlp → .RAV IDE (per-user or machine, following the install mode)
+; .rav / .tulpa (and legacy .tlp) → .RAV IDE (per-user or machine, following the install mode)
 Root: HKA; Subkey: "Software\Classes\.rav";  ValueType: string; ValueName: ""; ValueData: "RAVIDE.TulpaSource"; Flags: uninsdeletevalue; Tasks: assoc
+Root: HKA; Subkey: "Software\Classes\.tulpa"; ValueType: string; ValueName: ""; ValueData: "RAVIDE.TulpaSource"; Flags: uninsdeletevalue; Tasks: assoc
 Root: HKA; Subkey: "Software\Classes\.tlp";  ValueType: string; ValueName: ""; ValueData: "RAVIDE.TulpaSource"; Flags: uninsdeletevalue; Tasks: assoc
 Root: HKA; Subkey: "Software\Classes\RAVIDE.TulpaSource"; ValueType: string; ValueName: ""; ValueData: "Tulpa source"; Flags: uninsdeletekey; Tasks: assoc
 Root: HKA; Subkey: "Software\Classes\RAVIDE.TulpaSource\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\ravide.ico,0"; Tasks: assoc

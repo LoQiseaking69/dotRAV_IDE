@@ -1,5 +1,6 @@
-# GitHub Linguist has no Tulpa entry yet. Until it does, highlight Tulpa source (.rav, .tlp)
-# with the closest grammar GitHub ships (Python) and keep it out of the language bar.
+# GitHub Linguist has no Tulpa entry yet. Until it does, highlight Tulpa source (.rav, .tulpa,
+# legacy .tlp) with the closest grammar GitHub ships (Python) and keep it out of the language bar.
 # Remove these lines once Linguist knows Tulpa. Details: https://github.com/LoQiseaking69/Tulpa/blob/main/docs/linguist.md
-*.rav linguist-language=Python linguist-detectable=false
-*.tlp linguist-language=Python linguist-detectable=false
+*.rav   linguist-language=Python linguist-detectable=false
+*.tulpa linguist-language=Python linguist-detectable=false
+*.tlp   linguist-language=Python linguist-detectable=false

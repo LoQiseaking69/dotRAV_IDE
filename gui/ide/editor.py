@@ -105,7 +105,7 @@ class CodeEditor(QPlainTextEdit):
 
     # ------------------------------------------------------------------ file
     def _is_tulpa(self) -> bool:
-        return self.path is None or Path(self.path).suffix in (".rav", ".tlp")
+        return self.path is None or Path(self.path).suffix in (".rav", ".tulpa", ".tlp")
 
     def load(self, path: str) -> None:
         self.path = path

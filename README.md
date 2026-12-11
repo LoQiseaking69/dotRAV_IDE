@@ -81,7 +81,7 @@ cd workspace/morty && tulpa fpga/testbench.rav && tulpa board/motherboard.rav &&
 **[⬇ Download the latest installer](https://github.com/LoQiseaking69/.RAV_IDE/releases/latest)**:
 `RAVIDE-Setup-<version>-x64.exe`. The installer:
 - bundles the IDE, MuJoCo and the Tulpa toolchain
-- can add `tulpa` to `PATH` and associate `.rav`/`.tlp` files
+- can add `tulpa` to `PATH` and associate `.rav`/`.tulpa` files (and legacy `.tlp`)
 - installs per user without admin rights, or for all users
 
 **Run Natively** and **Build Firmware** also need clang 14 or newer on `PATH`
@@ -142,7 +142,7 @@ tests/                 pytest: engine, file loader, telemetry/VCD, Tulpa co-sim 
 
 ## Tulpa on GitHub
 
-GitHub does not highlight Tulpa natively yet. This repository's `.gitattributes` highlights `.rav` and `.tlp` files with Python's grammar as a stopgap and keeps them out of the language bar. The Tulpa TextMate grammar, the prepared Linguist entry and the upstream status are documented in [Tulpa's `docs/linguist.md`](https://github.com/LoQiseaking69/Tulpa/blob/main/docs/linguist.md).
+GitHub does not highlight Tulpa natively yet. This repository's `.gitattributes` highlights `.rav`, `.tulpa` and legacy `.tlp` files with Python's grammar as a stopgap and keeps them out of the language bar. The Tulpa TextMate grammar, the prepared Linguist entry and the upstream status are documented in [Tulpa's `docs/linguist.md`](https://github.com/LoQiseaking69/Tulpa/blob/main/docs/linguist.md).
 
 ## Tests
 

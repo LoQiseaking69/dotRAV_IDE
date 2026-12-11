@@ -18,8 +18,8 @@ from gui.ide import theme
 
 # "file.rav:12:5: syntax error" · "line 12:" · "(line 12)" · "file.rav: runtime error: line 3"
 LOC_PATTERNS = [
-    re.compile(r"(?P<file>[\w./\\:-]+\.(?:rav|tlp)):(?P<line>\d+):(?P<col>\d+)"),
-    re.compile(r"(?P<file>[\w./\\:-]+\.(?:rav|tlp)): runtime error: line (?P<line>\d+)"),
+    re.compile(r"(?P<file>[\w./\\:-]+\.(?:rav|tulpa|tlp)):(?P<line>\d+):(?P<col>\d+)"),
+    re.compile(r"(?P<file>[\w./\\:-]+\.(?:rav|tulpa|tlp)): runtime error: line (?P<line>\d+)"),
     re.compile(r"\bline (?P<line>\d+)"),
 ]
 

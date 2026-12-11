@@ -299,7 +299,7 @@ class IdeWindow(QMainWindow):
         if project == "morty":
             project = str(userdata.workspace() / "morty")
         if project and Path(project).is_file():
-            # launched by double-clicking a .rav/.tlp file: open its project (nearest
+            # launched by double-clicking a .rav/.tulpa/.tlp file: open its project (nearest
             # ravide.json up the tree, else its folder), then the file itself
             f = Path(project).resolve()
             root = next((d for d in f.parents if toolchain.project_file(d)), f.parent)
@@ -697,7 +697,7 @@ class IdeWindow(QMainWindow):
 
     def open_file_dialog(self) -> None:
         p, _ = QFileDialog.getOpenFileName(self, "Open", self.project_dir or str(ROOT),
-                                           "Tulpa (*.rav *.tlp);;Waveforms (*.vcd);;CSV (*.csv);;Models (*.xml *.urdf);;All (*)")
+                                           "Tulpa (*.rav *.tulpa *.tlp);;Waveforms (*.vcd);;CSV (*.csv);;Models (*.xml *.urdf);;All (*)")
         if p:
             self.open_file(p)
 
