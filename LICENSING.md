@@ -16,7 +16,7 @@ under the Apache License 2.0. Each version has its own date.
 **Earlier versions.** HermiSim 2.2.0 and earlier were released under the BSD 3-Clause license
 and stay under it; the new license applies from 2.3.0.
 
-**Commercial licenses.** Contact HermiTech LLC through https://github.com/LoQiseaking69/.RAV_IDE.
+**Commercial licenses.** Contact HermiTech LLC through https://github.com/LoQiseaking69/dotRAV_IDE.
 
 **Third-party components.** .RAV IDE's interface is built on Qt for Python (**PySide6**) under the
 GNU LGPL v3, which permits commercial, closed-source distribution. It does not use PyQt. The

@@ -41,6 +41,9 @@ PATHS = {
     "plus": '<path d="M12 5v14M5 12h14"/>',
     "close": '<path d="M6 6l12 12M18 6L6 18"/>',
     "refresh": '<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/>',
+    # archive box with a down arrow: packages
+    "packages": '<rect x="3" y="4" width="18" height="4.5" rx="1"/><path d="M4.5 8.5V19a1 1 0 0 0 1 1h13'
+                'a1 1 0 0 0 1-1V8.5"/><path d="M12 11v6"/><path d="M9.5 14.5L12 17l2.5-2.5"/>',
     "file": '<path d="M7 3h7l4 4v13a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M14 3v4h4"/>',
 }
 
