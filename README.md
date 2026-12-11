@@ -37,6 +37,7 @@ The bundled **Morty** project rewrites the
 | **Co-simulation** | One ▶ Run button runs the selected target (the current file or a project configuration); programs that call `cosim::connect()` start a MuJoCo session automatically. Each `sim.step(ctrl, n)` applies controls, advances physics and returns an observation: joints, sensors, COM, contacts. You can run as fast as possible or at real time ×N and shove bodies from the UI. The server speaks co-simulation protocol 2 (`capabilities get set state restore option set_option jacobian mass_matrix inverse contacts scene`), so Tulpa's typed `std/mujoco` API works the same here as on Tulpa's native MuJoCo backend. The viewport shows the floor stage even before a model loads, and frames each model automatically (double-click or ⌖ Frame to re-frame). |
 | **Robotics (Tulpa robotics ecosystem)** | The **Robotics** dock and menu work on the loaded model. **Model** lists joints, actuators, sensors, bodies and sites, and **Validate** reports empty ranges, `ctrllimited` without a `ctrlrange` and actuators on missing joints. **Control** has sliders for every joint and actuator. **Physics** sets the timestep, gravity, integrator and solver iterations. **Record** captures trajectories with replay, CSV export and exact snapshots. **Experiments** browses `rl.Experiment` runs and plots their metrics. The Tulpa language server adds model-aware completion, hover, diagnostics and go-to-definition for joint, actuator, sensor and body names. |
 | **Remote co-simulation over TLS 1.3** | `python -m tulpa_bridge serve --model m.xml --host 0.0.0.0 --tls-cert server.pem --tls-key server.key` hosts the simulator for programs on other machines, which connect with `cosim::connect("tls://host:7000", {"ca": ...})`. Add `--client-ca` to require client certificates. The server refuses to listen beyond loopback without TLS. |
+| **Packages** | The **Packages** view (`Ctrl+Shift+X`) browses and searches the Tulpa registry (sort by downloads, recency, name or rating; `@author` filter), opens package pages (README, versions, changelog, dependencies, API, license, platforms) and author pages, installs, updates, pins and removes packages through `tulpa pkg`, shows updates and dependency conflicts, and publishes with tests, a listing preview and a confirmation. Works offline from the toolchain's cache. See [docs/packages.md](docs/packages.md). |
 | **Live telemetry** | `tlm::plot("name", v)` streams to pyqtgraph plots. `tlm::status` drives the status bar. `tlm::artifact` links files the program produced. |
 | **Waveform viewer** | Opens VCD files written by `std/rtl` (or Verilog simulators), with zoom, pan, a cursor and signal filtering. |
 | **State-machine diagrams** | Renders every `machine` in the current file. |
@@ -80,7 +81,7 @@ cd workspace/morty && tulpa fpga/testbench.rav && tulpa board/motherboard.rav &&
 
 ### Windows
 
-**[⬇ Download the latest installer](https://github.com/LoQiseaking69/.RAV_IDE/releases/latest)**:
+**[⬇ Download the latest installer](https://github.com/LoQiseaking69/dotRAV_IDE/releases/latest)**:
 `RAVIDE-Setup-<version>-x64.exe`. The installer:
 - bundles the IDE, MuJoCo and the Tulpa toolchain
 - can add `tulpa` to `PATH` and associate `.rav`/`.tulpa` files (and legacy `.tlp`)
@@ -96,7 +97,7 @@ whether it is code-signed; see [code signing](installer/windows/SIGNING.md).
 ### From source (Linux, macOS, Windows)
 
 ```bash
-git clone https://github.com/LoQiseaking69/.RAV_IDE.git rav-ide
+git clone https://github.com/LoQiseaking69/dotRAV_IDE.git rav-ide
 git clone https://github.com/LoQiseaking69/Tulpa.git
 (cd Tulpa && cargo build --release)          # .RAV IDE finds ../Tulpa/target/release/tulpa
 cd rav-ide
@@ -111,7 +112,7 @@ You can point .RAV IDE at a specific toolchain with `TULPA_BIN`, or under *Setti
 ### Building the Windows installer
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File installer\windows\build.ps1 -TulpaSrc ..\Tulpa -Version 2.5.0
+powershell -ExecutionPolicy Bypass -File installer\windows\build.ps1 -TulpaSrc ..\Tulpa -Version 2.7.0
 ```
 
 The script:
@@ -123,8 +124,7 @@ The script:
 
 The `windows-installer` GitHub workflow does the same on every `v*` tag, or from *Run workflow*
 with *publish* ticked. It signs the installer with Microsoft Artifact Signing once that is set
-up ([SIGNING.md](installer/windows/SIGNING.md)), then publishes it to the Releases page. Tulpa is private, so the workflow needs a `TULPA_REPO_TOKEN`
-secret with read access to it.
+up ([SIGNING.md](installer/windows/SIGNING.md)), then publishes it to the Releases page. Tulpa is public, so checking it out needs no token (`TULPA_REPO_TOKEN` is only used if it is set).
 
 ## Layout
 
