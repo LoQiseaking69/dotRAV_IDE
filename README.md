@@ -23,6 +23,8 @@ The bundled **Morty** project rewrites the
 
 | | |
 |---|---|
+| **Workbench layout** | A VS Code-style activity bar on the left switches the side bar between **Explorer** (files + outline), **Search** (find in files, regex, include globs) and **Run** (run configurations and every run action). Click the active icon to collapse the side bar. The same strip toggles the simulator, the bottom panel and Tulpa AI. The layout is remembered between sessions (View ▸ Reset Layout restores it). |
+| **Tulpa AI chat** | A collapsible chat on the right edge (Ctrl+Alt+B) connected to Tulpa AI. Answers stream in. The open file and the selection can be attached, and code blocks have Copy and Insert-at-cursor links. **Agent** modes (build, fix, test, refactor) let Tulpa AI write code and check it with the real `tulpa` compiler in its sandbox, then propose changes that you review as a diff and apply (undoable). Right-click in the editor, or press Ctrl+Shift+L, to ask about a selection. The API key is kept in the OS credential store (or `TULPA_AI_API_KEY`). |
 | **Tulpa editor** | Syntax highlighting, a language-server client (`tulpa lsp`) with live diagnostics, hover, completion and go-to-definition, an outline, find/replace, and multiple tabs. |
 | **Tulpa terminal** | A live `tulpa` REPL docked beside the console. `$ check main.rav` runs tulpa commands, `! cmd` runs shell commands, Ctrl+Enter sends the editor selection. |
 | **Run configurations** | Run, Test (`define_test!`), Verify (contract fuzzing), Prove, Build (LLVM native object + header), Run Natively, Run on the Firmware VM, Build Firmware, Bundle, Deploy, Link Bridge, Bytecode and Diagram. Projects define their own configurations in `ravide.json` (the older `hermisim.json` is still read). |

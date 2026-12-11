@@ -18,4 +18,10 @@ and stay under it; the new license applies from 2.3.0.
 
 **Commercial licenses.** Contact HermiTech LLC through https://github.com/LoQiseaking69/.RAV_IDE.
 
+**Third-party components.** .RAV IDE's interface is built on Qt for Python (**PySide6**) under the
+GNU LGPL v3, which permits commercial, closed-source distribution. It does not use PyQt. The
+installer ships Qt as unmodified, replaceable shared libraries, includes the license texts, and
+excludes the Qt modules that are available only under the GPL. `tools/license_guard.py` enforces
+this in tests and in the installer build. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
 This page is a summary. The [LICENSE](LICENSE) file is the license.
