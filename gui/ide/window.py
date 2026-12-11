@@ -273,6 +273,16 @@ class IdeWindow(QMainWindow):
         self.sidebar.add_page("explorer", "Explorer", explorer_page(self.tree, self.outline))
         self.sidebar.add_page("search", "Search", self.search)
         self.sidebar.add_page("run", "Run", self.runpanel)
+        # Packages: the Tulpa registry and this project's dependencies, all through `tulpa pkg`
+        from gui.ide.packages_panel import Jobs, PackagesView
+        self.pkg_jobs = Jobs(self)
+        self.packages = PackagesView(self.package_client, self.pkg_jobs)
+        self.packages.open_package.connect(self.open_package)
+        self.packages.open_author.connect(self.open_author)
+        self.packages.publish_requested.connect(self.publish_package)
+        self.packages.status.connect(lambda m: self.statusBar().showMessage(m, 6000))
+        self.packages.changed.connect(self._packages_changed)
+        self.sidebar.add_page("packages", "Packages", self.packages)
         self.d_side = self._dock("Explorer", self.sidebar, Qt.LeftDockWidgetArea)
         self.d_side.setObjectName("SideBar")
         self.d_side.setFeatures(QDockWidget.DockWidgetClosable)   # pinned next to the activity bar
@@ -447,6 +457,7 @@ class IdeWindow(QMainWindow):
         self._act(v, "Explorer", lambda: self.show_side("explorer", toggle=True), "Ctrl+Shift+E")
         self._act(v, "Search in Files", lambda: self.show_side("search", focus=True), "Ctrl+Shift+F")
         self._act(v, "Run && Configurations", lambda: self.show_side("run", toggle=True), "Ctrl+Shift+D")
+        self._act(v, "Packages", lambda: self.show_side("packages", toggle=True), "Ctrl+Shift+X")
         self._act(v, "Toggle Side Bar", self.toggle_side, "Ctrl+Alt+E")
         self.a_ai = self._act(v, "Toggle Tulpa AI Chat", self.toggle_ai, "Ctrl+Alt+B")
         self._act(v, "Toggle Panel", lambda: self.toggle_panel(), "Ctrl+J")
@@ -475,6 +486,7 @@ class IdeWindow(QMainWindow):
         st = mb.addMenu("&Settings")
         self._act(st, "Tulpa Toolchain…", self.choose_toolchain)
         self._act(st, "Restart Language Server", self._start_lsp)
+        self._act(st, "Package Registry…", self.choose_registry)
         self._act(st, "Tulpa AI…", lambda: (self.show_ai(), self.ai.open_settings()))
 
         h = mb.addMenu("&Help")
@@ -650,6 +662,8 @@ class IdeWindow(QMainWindow):
             if mp.is_file() and getattr(self.simulation, "model_path", None) != str(mp):
                 self._load_model(str(mp))
         self._populate_configs()
+        if hasattr(self, "packages"):
+            self.packages.project_changed()
         entry = self.project.get("entry")
         if entry and (p / entry).is_file():
             self.open_file(str(p / entry))
@@ -1182,12 +1196,105 @@ class IdeWindow(QMainWindow):
                           "<p>© HermiTech LLC — Business Source License 1.1</p>"
                           "<p>Uses open-source components under their own licenses — Help ▸ Open-Source Licenses.</p>")
 
+    # ------------------------------------------------------------------ packages
+    def package_client(self):
+        """A client for the current project, toolchain and registry setting (cheap; made per use)."""
+        from tulpa_bridge.packages import PackageClient
+        tc = self.runs.tc or self.runs.ensure_toolchain(self.settings.value("toolchain/path", "") or None)
+        key = (str(tc.binary) if tc else None, self.project_dir, self.settings.value("packages/registry", "") or None)
+        if getattr(self, "_pkg_client_key", None) != key:
+            self._pkg_client_key = key
+            self._pkg_client = PackageClient(tc, self.project_dir, key[2])
+        return self._pkg_client
+
+    def _package_tab(self, kind: str, ident: str):
+        for i in range(self.tabs.count()):
+            w = self.tabs.widget(i)
+            if getattr(w, "pkg_tab", None) == (kind, ident):
+                self.tabs.setCurrentIndex(i)
+                return w
+        return None
+
+    def open_package(self, name: str) -> None:
+        if self._package_tab("package", name):
+            return
+        from gui.ide.packages_panel import PackageDetail
+        w = PackageDetail(name, self.package_client, self.pkg_jobs)
+        w.pkg_tab = ("package", name)
+        w.open_author.connect(self.open_author)
+        w.open_package.connect(self.open_package)
+        w.status.connect(lambda m: self.statusBar().showMessage(m, 6000))
+        w.changed.connect(self._packages_changed)
+        self.tabs.setCurrentIndex(self.tabs.addTab(w, w.title_for_tab()))
+
+    def open_author(self, ident: str) -> None:
+        if self._package_tab("author", ident):
+            return
+        from gui.ide.packages_panel import AuthorPage
+        w = AuthorPage(ident, self.package_client, self.pkg_jobs)
+        w.pkg_tab = ("author", ident)
+        w.open_package.connect(self.open_package)
+        i = self.tabs.addTab(w, w.title_for_tab())
+        self.tabs.setCurrentIndex(i)
+        # retitle once the profile (and its handle) has loaded
+        QTimer.singleShot(1500, lambda: self._retitle_pkg(w))
+
+    def _retitle_pkg(self, w) -> None:
+        i = self.tabs.indexOf(w)
+        if i >= 0:
+            self.tabs.setTabText(i, w.title_for_tab())
+
+    def publish_package(self, folder: str = "") -> None:
+        from gui.ide.packages_panel import PublishDialog
+        folder = folder or (self.project_dir or "")
+        if not folder or not (Path(folder) / "tulpa.json").is_file():
+            d = QFileDialog.getExistingDirectory(self, "Package folder (with tulpa.json)", folder or str(Path.home()))
+            if not d:
+                return
+            folder = d
+            if not (Path(folder) / "tulpa.json").is_file():
+                QMessageBox.warning(self, "Publish package", f"{folder} has no tulpa.json.\n\n"
+                                    "Create one with Packages ▸ Installed ▸ Create tulpa.json, or `tulpa pkg init`.")
+                return
+        c = self.package_client()
+        why = c.available()
+        if why:
+            QMessageBox.warning(self, "Publish package", why)
+            return
+        dlg = PublishDialog(folder, c, self.pkg_jobs, parent=self)
+        dlg.published.connect(lambda n, v: (self.statusBar().showMessage(f"published {n} {v}", 8000),
+                                            self.packages.search(), self.open_package(n)))
+        dlg.exec()
+
+    def choose_registry(self) -> None:
+        from PySide6.QtWidgets import QInputDialog
+        cur = self.settings.value("packages/registry", "") or ""
+        url, ok = QInputDialog.getText(
+            self, "Package registry",
+            "Registry URL for browsing and publishing (https://…, http://127.0.0.1:8470 or file:///path).\n"
+            "Leave empty for the toolchain's default. A project's tulpa.json \"registry\" still wins for installs.",
+            text=cur)
+        if ok:
+            self.settings.setValue("packages/registry", url.strip())
+            self.packages.project_changed()
+
+    def _packages_changed(self) -> None:
+        # dependencies changed on disk: refresh the tree and restart the language server so imports resolve
+        if self.project_dir:
+            self.tree.set_root(self.project_dir, self.project.get("name"))
+        for i in range(self.tabs.count()):
+            w = self.tabs.widget(i)
+            if getattr(w, "pkg_tab", ("",))[0] == "package":
+                w._set_actions()
+        self._start_lsp()
+
     # ------------------------------------------------------------------ activity bar / side bar
     def _build_activity_bar(self) -> None:
         self.activity = ActivityBar()
         self.activity.add_view("explorer", "explorer", "Explorer (Ctrl+Shift+E)")
         self.activity.add_view("search", "search", "Search in files (Ctrl+Shift+F)")
         self.activity.add_view("run", "run", "Run & configurations (Ctrl+Shift+D)")
+        self.activity.add_view("packages", "packages", "Packages (Ctrl+Shift+X)")
         self.activity.add_toggle("sim", "sim", "Simulator, sensors & robotics")
         self.activity.add_toggle("ai", "ai", "Tulpa AI chat (Ctrl+Alt+B)")
         self.activity.add_toggle("panel", "panel", "Panel: console, terminal, problems… (Ctrl+J)", bottom=True)
@@ -1222,6 +1329,8 @@ class IdeWindow(QMainWindow):
         self.d_side.setWindowTitle(self.sidebar.show_page(key))
         self.activity.select(key)
         self.d_side.show()
+        if key == "packages":
+            self.packages.activate()
         if key == "search" or focus:
             ed = self.editor()
             sel = ed.textCursor().selectedText() if ed else ""
@@ -1270,6 +1379,7 @@ class IdeWindow(QMainWindow):
         from PySide6.QtWidgets import QMenu
         m = QMenu(self)
         m.addAction("Tulpa Toolchain…", self.choose_toolchain)
+        m.addAction("Package Registry…", self.choose_registry)
         m.addAction("Tulpa AI…", lambda: (self.show_ai(), self.ai.open_settings()))
         m.addAction("Restart Language Server", self._start_lsp)
         m.addSeparator()
