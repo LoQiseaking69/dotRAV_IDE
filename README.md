@@ -94,6 +94,11 @@ RP2040, or ESP-IDF 5.x for the ESP32 family.
 Your editable projects go to `Documents\RAV IDE` (an existing `Documents\HermiSim` keeps being used). Each release lists its SHA-256 checksum and
 whether it is code-signed; see [code signing](installer/windows/SIGNING.md).
 
+### On SephOS
+
+The SephOS Track A desktop image ships .RAV IDE preinstalled (first on the dock) with Tulpa behind
+the SephOS permission broker; nothing to install.
+
 ### From source (Linux, macOS, Windows)
 
 ```bash

@@ -9,7 +9,7 @@
   (otherwise it is one click away on the activity bar), and the side bar and Tulpa AI take narrower
   columns on smaller screens. Reset Layout applies the same rules.
 - Smaller minimum widths (Tulpa AI 260 px, 3-D view 280×200, run-target box 190 px): the window's
-  minimum width drops from 1202 px to 744 px, so it never opens wider than a 1024×768 screen.
+  minimum width drops from 1202 px to 603 px (901 px with the simulator open), so it never opens wider than a 1024×768 screen. The side bar sizes to the page on show, and the shove controls sit in a 2×2 pad.
 
 ## 2.7.0 (2026-12-11)
 
