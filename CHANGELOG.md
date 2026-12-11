@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.7.0 (unreleased)
+## 2.7.0 (2026-12-11)
 
 - **Packages view** (activity bar, `Ctrl+Shift+X`): browse and search the Tulpa package registry
   with sorting and an `@author` filter; package pages with the rendered README, versions,
@@ -8,7 +8,7 @@
   update, pin, unpin and remove through `tulpa pkg`; installed packages with available updates
   and dependency conflicts; a publish flow that validates, runs the package's tests, previews
   the listing and always asks before uploading; offline use from the toolchain's cache.
-  See [docs/packages.md](docs/packages.md). Needs Tulpa 3.7 (`tulpa pkg outdated/author/pin/resolve`).
+  See [docs/packages.md](docs/packages.md). Needs Tulpa 3.7 (`tulpa pkg outdated/author/pin/resolve`), which the installer bundles.
 - **Settings ▸ Package Registry…** chooses the registry for browsing and publishing.
 - Docs: repository links point at `dotRAV_IDE`; Tulpa is public, so CI needs no token.
 
