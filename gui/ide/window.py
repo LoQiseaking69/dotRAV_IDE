@@ -9,13 +9,14 @@ from pathlib import Path
 from typing import Optional
 
 from PySide6.QtCore import QSettings, QSize, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QAction, QDesktopServices, QIcon, QKeySequence, QPixmap
-from PySide6.QtWidgets import (QApplication, QComboBox, QDockWidget, QFileDialog, QFrame,
-                               QGridLayout, QHBoxLayout, QInputDialog, QLabel, QMainWindow,
-                               QMessageBox, QPushButton, QScrollArea, QSlider, QTabWidget,
-                               QToolButton, QVBoxLayout, QWidget)
+from PySide6.QtGui import QAction, QDesktopServices, QIcon, QKeySequence, QPixmap, QTextCursor
+from PySide6.QtWidgets import (QApplication, QComboBox, QDialog, QDialogButtonBox, QDockWidget, QFileDialog,
+                               QFrame, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QMainWindow,
+                               QMessageBox, QPushButton, QScrollArea, QSlider, QTabWidget, QTextBrowser,
+                               QToolBar, QToolButton, QVBoxLayout, QWidget)
 
 from gui.ide import theme
+from gui.ide.activity import ActivityBar, RunPanel, SearchPanel, SideBar, explorer_page
 from gui.ide.editor import CodeEditor, FindBar
 from gui.ide.machine_view import MachinesView
 from gui.ide.panels import (Console, CsvView, NetworkPanel, OutlinePanel, ProblemsPanel, ProjectTree,
@@ -262,10 +263,33 @@ class IdeWindow(QMainWindow):
         self.robotics = RoboticsPanel(self.simulation)
         self.robotics.status.connect(lambda m: self.statusBar().showMessage(m, 4000))
 
-        self.d_explorer = self._dock("Explorer", self.tree, Qt.LeftDockWidgetArea)
-        self.d_outline = self._dock("Outline", self.outline, Qt.LeftDockWidgetArea)
-        self.splitDockWidget(self.d_explorer, self.d_outline, Qt.Vertical)
+        # side bar (left) driven by the activity bar: Explorer (+ Outline), Search, Run
+        self.search = SearchPanel(lambda: self.project_dir)
+        self.search.location_clicked.connect(self.goto_location)
+        self.runpanel = RunPanel()
+        self.runpanel.run_config.connect(self._run_from_panel)
+        self.runpanel.action.connect(self._run_panel_action)
+        self.sidebar = SideBar()
+        self.sidebar.add_page("explorer", "Explorer", explorer_page(self.tree, self.outline))
+        self.sidebar.add_page("search", "Search", self.search)
+        self.sidebar.add_page("run", "Run", self.runpanel)
+        self.d_side = self._dock("Explorer", self.sidebar, Qt.LeftDockWidgetArea)
+        self.d_side.setObjectName("SideBar")
+        self.d_side.setFeatures(QDockWidget.DockWidgetClosable)   # pinned next to the activity bar
+        self.d_side.visibilityChanged.connect(self._side_visibility)
+        self.d_explorer = self.d_outline = self.d_side              # old names, kept for callers
+
         self.d_sim = self._dock("Simulator", self.simpanel, Qt.RightDockWidgetArea)
+        # Tulpa AI chat: its own column on the far right, collapsible (Ctrl+Alt+B). Split before the
+        # simulator docks are tabified: Qt can't put a neighbour next to a dock inside a tab group.
+        from gui.ide.ai_chat import AiChatPanel
+        self.ai = AiChatPanel(self.settings, context=self._ai_context, insert=self._ai_insert,
+                              apply_change=self._ai_apply)
+        self.ai.collapse_requested.connect(lambda: self.d_ai.hide())
+        self.ai.status.connect(lambda m: self.statusBar().showMessage(m, 4000))
+        self.d_ai = self._dock("Tulpa AI", self.ai, Qt.RightDockWidgetArea)
+        self.d_ai.setTitleBarWidget(QWidget())        # the panel draws its own header
+        self.splitDockWidget(self.d_sim, self.d_ai, Qt.Horizontal)
         self.d_sensors = self._dock("Sensors", self.sensors, Qt.RightDockWidgetArea)
         self.tabifyDockWidget(self.d_sim, self.d_sensors)
         self.d_robotics = self._dock("Robotics", self.robotics, Qt.RightDockWidgetArea)
@@ -281,9 +305,11 @@ class IdeWindow(QMainWindow):
         for d in (self.d_terminal, self.d_problems, self.d_proofs, self.d_plots, self.d_network, self.d_logs):
             self.tabifyDockWidget(self.d_console, d)
         self.d_console.raise_()
-        self.resizeDocks([self.d_explorer, self.d_sim], [260, 520], Qt.Horizontal)
-        self.resizeDocks([self.d_console], [260], Qt.Vertical)
 
+        self.resizeDocks([self.d_side, self.d_sim, self.d_ai], [270, 460, 360], Qt.Horizontal)
+        self.resizeDocks([self.d_console], [250], Qt.Vertical)
+
+        self._build_activity_bar()
         self._build_actions()
         self._build_status()
         self.runs.stdout.connect(lambda s: self.console.append(s))
@@ -294,6 +320,7 @@ class IdeWindow(QMainWindow):
         self.runs.finished.connect(self._on_finished)
         self.simulation.time_updated.connect(lambda t: self.sb_sim.setText(f"sim {t:.3f}s"))
 
+        self._restore_layout()
         self._start_lsp()
         self._load_default_model()
         if project == "morty":
@@ -417,15 +444,38 @@ class IdeWindow(QMainWindow):
         self._act(rob, "RL Experiments", lambda: (self._show_robotics(4), self.robotics.load_experiments()))
 
         v = mb.addMenu("&View")
-        for d in (self.d_explorer, self.d_outline, self.d_sim, self.d_sensors, self.d_robotics, self.d_console,
+        self._act(v, "Explorer", lambda: self.show_side("explorer", toggle=True), "Ctrl+Shift+E")
+        self._act(v, "Search in Files", lambda: self.show_side("search", focus=True), "Ctrl+Shift+F")
+        self._act(v, "Run && Configurations", lambda: self.show_side("run", toggle=True), "Ctrl+Shift+D")
+        self._act(v, "Toggle Side Bar", self.toggle_side, "Ctrl+Alt+E")
+        self.a_ai = self._act(v, "Toggle Tulpa AI Chat", self.toggle_ai, "Ctrl+Alt+B")
+        self._act(v, "Toggle Panel", lambda: self.toggle_panel(), "Ctrl+J")
+        self.a_activity = QAction("Activity Bar", self, checkable=True, checked=True)
+        self.a_activity.toggled.connect(lambda on: self.activity_tb.setVisible(on))
+        v.addAction(self.a_activity)
+        v.addSeparator()
+        for d in (self.d_sim, self.d_sensors, self.d_robotics, self.d_console,
                   self.d_terminal, self.d_problems, self.d_proofs, self.d_plots, self.d_network, self.d_logs):
             v.addAction(d.toggleViewAction())
         v.addSeparator()
         self._act(v, "Model Builder", self.show_model_builder)
+        self._act(v, "Reset Layout", self.reset_layout)
+
+        ai = mb.addMenu("&Tulpa AI")
+        self._act(ai, "Show Chat", lambda: self.show_ai(focus=True))
+        self._act(ai, "Ask About Selection", self.ask_ai_selection, "Ctrl+Shift+L")
+        self._act(ai, "Explain Current File", lambda: self._ai_quick("Explain what this program does, step by step."))
+        self._act(ai, "Find Bugs in Current File", lambda: self._ai_quick(
+            "Review this file for bugs, unit/contract mistakes and unsafe behaviour. Be specific, cite lines."))
+        self._act(ai, "Fix Problems with Agent", self._ai_fix_problems)
+        self._act(ai, "New Chat", lambda: (self.show_ai(), self.ai.new_chat()))
+        ai.addSeparator()
+        self._act(ai, "Tulpa AI Settings…", lambda: (self.show_ai(), self.ai.open_settings()))
 
         st = mb.addMenu("&Settings")
         self._act(st, "Tulpa Toolchain…", self.choose_toolchain)
         self._act(st, "Restart Language Server", self._start_lsp)
+        self._act(st, "Tulpa AI…", lambda: (self.show_ai(), self.ai.open_settings()))
 
         h = mb.addMenu("&Help")
         self._act(h, "Tulpa Language Guide", lambda: self._open_doc("language_guide.md"))
@@ -437,6 +487,7 @@ class IdeWindow(QMainWindow):
         self._act(h, "Driver SDK", lambda: self._open_doc("drivers.md"))
         self._act(h, "Native && Embedded Targets", lambda: self._open_doc("embedded.md"))
         self._act(h, "Diagnostics (toolchain, 3-D, co-sim)…", self.doctor)
+        self._act(h, "Open-Source Licenses", self.show_licenses)
         self._act(h, "About .RAV IDE", self.about)
 
         tb = self.addToolBar("Run")
@@ -616,6 +667,7 @@ class IdeWindow(QMainWindow):
                             cwd=str(base))
             self.config_combo.addItem(cfg.name, cfg)
             self._act(self.configs_menu, cfg.name, lambda _=False, cfg=cfg: self.start(cfg))
+        self.runpanel.set_configs([self.config_combo.itemData(i) for i in range(1, self.config_combo.count())])
 
     def editors(self) -> list[CodeEditor]:
         return [self.tabs.widget(i) for i in range(self.tabs.count()) if isinstance(self.tabs.widget(i), CodeEditor)]
@@ -653,6 +705,8 @@ class IdeWindow(QMainWindow):
             w.modified_changed.connect(lambda _m, w=w: self._retitle(w))
             w.cursor_moved.connect(lambda l, c: self.sb_pos.setText(f"Ln {l}, Col {c}"))
             w.goto_requested.connect(self.goto_location)
+            w.setContextMenuPolicy(Qt.CustomContextMenu)
+            w.customContextMenuRequested.connect(lambda pos, w=w: self._editor_menu(w, pos))
             w.attach_lsp(self.lsp)
             if suffix in (".xml", ".mjcf", ".urdf"):
                 w.setToolTip("MJCF/URDF model — File ▸ Open Model to load it into the simulator")
@@ -1123,8 +1177,379 @@ class IdeWindow(QMainWindow):
         QMessageBox.about(self, "About .RAV IDE",
                           "<h3>.RAV IDE</h3><p>Simulation suite and development environment for Tulpa "
                           "(formerly HermiSim).</p>"
-                          f"<p>{self.runs.tc.version if self.runs.tc else 'tulpa not found'} · MuJoCo physics · PySide6</p>"
-                          "<p>© HermiTech LLC — Business Source License 1.1</p>")
+                          f"<p>{self.runs.tc.version if self.runs.tc else 'tulpa not found'} · MuJoCo physics · "
+                          "Qt for Python (PySide6, LGPLv3)</p>"
+                          "<p>© HermiTech LLC — Business Source License 1.1</p>"
+                          "<p>Uses open-source components under their own licenses — Help ▸ Open-Source Licenses.</p>")
+
+    # ------------------------------------------------------------------ activity bar / side bar
+    def _build_activity_bar(self) -> None:
+        self.activity = ActivityBar()
+        self.activity.add_view("explorer", "explorer", "Explorer (Ctrl+Shift+E)")
+        self.activity.add_view("search", "search", "Search in files (Ctrl+Shift+F)")
+        self.activity.add_view("run", "run", "Run & configurations (Ctrl+Shift+D)")
+        self.activity.add_toggle("sim", "sim", "Simulator, sensors & robotics")
+        self.activity.add_toggle("ai", "ai", "Tulpa AI chat (Ctrl+Alt+B)")
+        self.activity.add_toggle("panel", "panel", "Panel: console, terminal, problems… (Ctrl+J)", bottom=True)
+        self.activity.add_menu("settings", "settings", "Settings")
+        self.activity.view_selected.connect(lambda k: self.show_side(k))
+        self.activity.collapse_requested.connect(self.d_side.hide)
+        self.activity.toggle_changed.connect(self._activity_toggle)
+        self.activity.menu_requested.connect(self._activity_menu)
+        tb = QToolBar("Activity Bar", self)
+        tb.setObjectName("activityBarTb")
+        tb.setMovable(False)
+        tb.setFloatable(False)
+        tb.setContextMenuPolicy(Qt.PreventContextMenu)
+        tb.setStyleSheet("QToolBar { border:none; padding:0; spacing:0; }")
+        tb.addWidget(self.activity)
+        self.addToolBar(Qt.LeftToolBarArea, tb)
+        self.activity_tb = tb
+        # keep the toggles in sync with their docks however they get shown or closed
+        self.d_ai.visibilityChanged.connect(lambda _v: self.activity.set_toggle_checked("ai", self.d_ai.isVisible()))
+        self.d_sim.visibilityChanged.connect(lambda _v: self.activity.set_toggle_checked("sim", self._sim_shown()))
+        self.d_console.visibilityChanged.connect(lambda _v: self.activity.set_toggle_checked("panel", self._panel_shown()))
+        self.activity.select("explorer")
+        self.activity.set_toggle_checked("ai", True)
+        self.activity.set_toggle_checked("sim", True)
+        self.activity.set_toggle_checked("panel", True)
+
+    def show_side(self, key: str, focus: bool = False, toggle: bool = False) -> None:
+        if toggle and self.d_side.isVisible() and self.activity.current == key:
+            # shortcut for the view already showing: collapse, like VS Code
+            self.d_side.hide()
+            return
+        self.d_side.setWindowTitle(self.sidebar.show_page(key))
+        self.activity.select(key)
+        self.d_side.show()
+        if key == "search" or focus:
+            ed = self.editor()
+            sel = ed.textCursor().selectedText() if ed else ""
+            self.search.focus(sel if sel and "\u2029" not in sel else "")
+
+    def toggle_side(self) -> None:
+        if self.d_side.isVisible():
+            self.d_side.hide()
+        else:
+            self.show_side(self.activity.current or "explorer", focus=False)
+
+    def _side_visibility(self, _v) -> None:
+        if not self.d_side.isVisible():
+            self.activity.select(None)
+        elif self.activity.current is None:
+            self.activity.select(self._side_key())
+
+    def _side_key(self) -> str:
+        i = self.sidebar.stack.currentIndex()
+        return next((k for k, v in self.sidebar.pages.items() if v == i), "explorer")
+
+    def _sim_docks(self):
+        return (self.d_sim, self.d_sensors, self.d_robotics)
+
+    def _sim_shown(self) -> bool:
+        return any(d.isVisible() for d in self._sim_docks())
+
+    def _panel_docks(self):
+        return (self.d_console, self.d_terminal, self.d_problems, self.d_proofs, self.d_plots, self.d_network, self.d_logs)
+
+    def _panel_shown(self) -> bool:
+        return any(d.isVisible() for d in self._panel_docks())
+
+    def _activity_toggle(self, key: str, on: bool) -> None:
+        if key == "ai":
+            self.show_ai(focus=on) if on else self.d_ai.hide()
+        elif key == "sim":
+            for d in self._sim_docks():
+                d.setVisible(on)
+            if on:
+                self.d_sim.raise_()
+        elif key == "panel":
+            self.toggle_panel(on)
+
+    def _activity_menu(self, key: str, pos) -> None:
+        from PySide6.QtWidgets import QMenu
+        m = QMenu(self)
+        m.addAction("Tulpa Toolchain…", self.choose_toolchain)
+        m.addAction("Tulpa AI…", lambda: (self.show_ai(), self.ai.open_settings()))
+        m.addAction("Restart Language Server", self._start_lsp)
+        m.addSeparator()
+        m.addAction("Reset Layout", self.reset_layout)
+        m.addAction("Diagnostics…", self.doctor)
+        m.addAction("Open-Source Licenses", self.show_licenses)
+        m.exec(pos)
+
+    def toggle_panel(self, on: Optional[bool] = None) -> None:
+        if on is None:
+            on = not self._panel_shown()
+        for d in self._panel_docks():
+            d.setVisible(on)
+        if on:
+            self.d_console.raise_()
+        self.activity.set_toggle_checked("panel", on)
+
+    def show_ai(self, focus: bool = False) -> None:
+        self.d_ai.show()
+        self.d_ai.raise_()
+        self.activity.set_toggle_checked("ai", True)
+        if focus:
+            self.ai.focus_input()
+
+    def toggle_ai(self) -> None:
+        if self.d_ai.isVisible():
+            self.d_ai.hide()
+        else:
+            self.show_ai(focus=True)
+
+    def _run_from_panel(self, cfg) -> None:
+        if cfg is None:
+            self.run_kind("run")
+        else:
+            self.save_all()
+            self.start(cfg)
+
+    def _run_panel_action(self, key: str) -> None:
+        handlers = {"stop": self.runs.stop, "prove": self.prove_current, "firmware": self.build_firmware,
+                    "deploy": self.deploy_project, "diagram": self.show_machines}
+        (handlers.get(key) or (lambda: self.run_kind(key)))()
+
+    # ------------------------------------------------------------------ layout persistence
+    LAYOUT_VERSION = 3
+
+    def _save_layout(self) -> None:
+        self.settings.setValue("window/geometry", self.saveGeometry())
+        self.settings.setValue("window/state", self.saveState(self.LAYOUT_VERSION))
+        self.settings.setValue("window/side", self.activity.current or "")
+
+    def _restore_layout(self) -> None:
+        self._default_state = self.saveState(self.LAYOUT_VERSION)
+        geo, state = self.settings.value("window/geometry"), self.settings.value("window/state")
+        restored = False
+        try:
+            if geo is not None:
+                restored = bool(self.restoreGeometry(geo)) and self._on_a_screen()
+            if state is not None:
+                self.restoreState(state, self.LAYOUT_VERSION)
+        except (TypeError, ValueError):
+            restored = False
+        if not restored:
+            self.place_centered()
+        side = self.settings.value("window/side", "explorer")
+        if side in self.sidebar.pages:
+            self.d_side.setWindowTitle(self.sidebar.show_page(side))
+        self.activity.select(side if side and self.d_side.isVisible() else None)
+        self.activity_tb.setVisible(True)
+        self.activity.set_toggle_checked("ai", self.d_ai.isVisible())
+        self.activity.set_toggle_checked("sim", self._sim_shown())
+        self.activity.set_toggle_checked("panel", self._panel_shown())
+
+    # first launch (e.g. right after the installer): a comfortable window centred on the screen,
+    # with a visible margin around it — not maximised, not edge to edge
+    WINDOW_FRACTION = 0.84
+    MAX_SIZE = (1720, 1060)
+    MIN_SIZE = (1024, 680)
+
+    def _target_screen(self):
+        from PySide6.QtGui import QCursor, QGuiApplication
+        return QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
+
+    def place_centered(self) -> None:
+        scr = self._target_screen()
+        if scr is None:
+            self.resize(1440, 900)
+            return
+        avail = scr.availableGeometry()                      # excludes the taskbar
+        w = int(min(self.MAX_SIZE[0], max(min(self.MIN_SIZE[0], avail.width()), avail.width() * self.WINDOW_FRACTION)))
+        h = int(min(self.MAX_SIZE[1], max(min(self.MIN_SIZE[1], avail.height()), avail.height() * self.WINDOW_FRACTION)))
+        if self.isMaximized() or self.isFullScreen():
+            self.showNormal()
+        self.resize(w, h)
+        # centre the frame (title bar included) once the native frame size is known
+        fw = self.frameGeometry().width() - self.geometry().width()
+        fh = self.frameGeometry().height() - self.geometry().height()
+        w, h = self.width(), self.height()                   # after the minimum-size clamp
+        x = avail.x() + (avail.width() - (w + fw)) // 2
+        y = avail.y() + (avail.height() - (h + fh)) // 2
+        # on a screen smaller than the window's minimum size, keep the title bar reachable
+        self.move(max(avail.x(), x), max(avail.y(), y))
+
+    def _on_a_screen(self) -> bool:
+        """False when the saved geometry is off every monitor (e.g. a display was unplugged)."""
+        from PySide6.QtGui import QGuiApplication
+        g = self.frameGeometry()
+        title = g.adjusted(0, 0, 0, -(g.height() - 40))      # the title bar strip must be reachable
+        for scr in QGuiApplication.screens():
+            a = scr.availableGeometry()
+            inter = a.intersected(title)
+            if inter.width() >= 120 and inter.height() >= 20 and g.width() <= a.width() + 16:
+                return True
+        return False
+
+    def showEvent(self, e) -> None:  # noqa: N802
+        super().showEvent(e)
+        if not getattr(self, "_placed", False):
+            self._placed = True
+            if self.settings.value("window/geometry") is None:
+                # the native frame exists now: centre again with the real title-bar size
+                QTimer.singleShot(0, self.place_centered)
+
+    def reset_layout(self) -> None:
+        self.restoreState(self._default_state, self.LAYOUT_VERSION)
+        self.place_centered()
+        for d in (self.d_side, self.d_ai, *self._sim_docks(), *self._panel_docks()):
+            d.show()
+        self.d_sim.raise_()
+        self.d_console.raise_()
+        self.show_side("explorer", focus=False)
+        self.activity_tb.setVisible(True)
+        self.a_activity.setChecked(True)
+        for k in ("ai", "sim", "panel"):
+            self.activity.set_toggle_checked(k, True)
+
+    # ------------------------------------------------------------------ Tulpa AI glue
+    def _ai_context(self, light: bool = False) -> dict:
+        """What Tulpa AI may see. ``light`` skips the project scan (chat mode, status label)."""
+        ed = self.editor()
+        tc = self.runs.tc
+        c = {"project_dir": self.project_dir, "project_name": self.project.get("name"),
+             "tulpa_version": tc.version if tc else "", "file": None, "text": None, "selection": "",
+             "language": "tulpa", "open_files": {}}
+        if ed is not None:
+            c["file"] = ed.path
+            c["text"] = ed.toPlainText()
+            cur = ed.textCursor()
+            if cur.hasSelection():
+                c["selection"] = cur.selectedText().replace("\u2029", "\n")
+                c["selection_line"] = ed.document().findBlock(cur.selectionStart()).blockNumber() + 1
+            suffix = Path(ed.path).suffix.lower() if ed.path else ".rav"
+            c["language"] = {".xml": "xml", ".urdf": "xml", ".mjcf": "xml", ".json": "json",
+                             ".md": "markdown"}.get(suffix, "tulpa")
+            if ed.path and self.project_dir:
+                try:
+                    c["rel"] = str(Path(ed.path).resolve().relative_to(Path(self.project_dir).resolve()))
+                except ValueError:
+                    pass
+        if light:
+            return c
+        for e in self.editors():
+            if e.path:
+                c["open_files"][e.path] = e.toPlainText()
+        if self.project_dir:
+            # the project's other Tulpa sources, so agent runs see imports that aren't open
+            root = Path(self.project_dir)
+            found = []
+            for dirpath, dirnames, filenames in os.walk(root):
+                dirnames[:] = sorted(d for d in dirnames if not d.startswith(".") and d not in
+                                     ("out", "build", "target", "weights", "node_modules", "__pycache__"))
+                found += [Path(dirpath) / f for f in sorted(filenames) if f.endswith((".rav", ".tlp"))]
+                if len(found) >= 40:
+                    break
+            for p in found[:40]:
+                if str(p) not in c["open_files"] and p.stat().st_size < 64_000:
+                    try:
+                        c["open_files"][str(p)] = p.read_text(encoding="utf-8")
+                    except (OSError, UnicodeDecodeError):
+                        pass
+        return c
+
+    def _ai_insert(self, text: str) -> bool:
+        ed = self.editor()
+        if ed is None:
+            return False
+        ed.textCursor().insertText(text)
+        ed.setFocus()
+        return True
+
+    def _ai_apply(self, dest: Path, text: str) -> bool:
+        """Applies an approved agent change: into the open editor (undoable) or a new/closed file."""
+        for ed in self.editors():
+            if ed.path and Path(ed.path).resolve() == dest:
+                cur = ed.textCursor()
+                cur.beginEditBlock()
+                cur.select(QTextCursor.Document)
+                cur.insertText(text)
+                cur.endEditBlock()
+                self.tabs.setCurrentWidget(ed)
+                return True
+        try:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            tmp = dest.with_name(dest.name + ".ravide-tmp")
+            tmp.write_text(text, encoding="utf-8")
+            os.replace(tmp, dest)
+        except OSError as exc:
+            QMessageBox.warning(self, "Tulpa AI", f"Could not write {dest}: {exc}")
+            return False
+        self.open_file(str(dest))
+        return True
+
+    def ask_ai_selection(self) -> None:
+        ed = self.editor()
+        self.show_ai()
+        if ed is None or not ed.textCursor().hasSelection():
+            self.ai.attach_sel.setChecked(True)
+            self.ai.focus_input()
+            return
+        self.ai.attach_sel.setChecked(True)
+        self.ai.focus_input("Explain this code: ")
+
+    def _ai_quick(self, prompt: str) -> None:
+        if self.editor() is None:
+            self.console.append("open a file first", "warn")
+            return
+        self.show_ai()
+        self.ai.attach_file.setChecked(True)
+        self.ai.ask(prompt, "chat")
+
+    def _ai_fix_problems(self) -> None:
+        ed = self.editor()
+        if ed is None:
+            self.console.append("open a file first", "warn")
+            return
+        diags = self.problems.items_for(ed.path) if hasattr(self.problems, "items_for") else []
+        listing = "\n".join(diags[:30])
+        self.show_ai()
+        self.ai.ask(f"Fix the problems in {Path(ed.path or 'this file').name}"
+                    + (f":\n{listing}" if listing else " so that it passes tulpa check and its tests."), "fix")
+
+    def _editor_menu(self, ed, pos) -> None:
+        m = ed.createStandardContextMenu()
+        m.addSeparator()
+        has_sel = ed.textCursor().hasSelection()
+        a = m.addAction("Ask Tulpa AI About Selection" if has_sel else "Ask Tulpa AI…", self.ask_ai_selection)
+        a.setShortcut(QKeySequence("Ctrl+Shift+L"))
+        if has_sel:
+            m.addAction("Explain Selection with Tulpa AI", lambda: (
+                self.show_ai(), self.ai.attach_sel.setChecked(True), self.ai.ask("Explain this code.", "chat")))
+        m.addAction("Find Bugs in This File", lambda: self._ai_quick(
+            "Review this file for bugs, unit/contract mistakes and unsafe behaviour. Be specific, cite lines."))
+        m.addSeparator()
+        m.addAction("Go to Definition", ed.goto_definition)
+        m.addAction("Toggle Comment", ed.toggle_comment)
+        m.exec(ed.viewport().mapToGlobal(pos))
+
+    def show_licenses(self) -> None:
+        cands = [ROOT / "THIRD_PARTY_NOTICES.md"]
+        text = next((c.read_text(encoding="utf-8") for c in cands if c.is_file()),
+                    "THIRD_PARTY_NOTICES.md is missing from this installation.")
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Open-source licenses")
+        dlg.resize(820, 640)
+        lay = QVBoxLayout(dlg)
+        view = QTextBrowser()
+        view.setOpenExternalLinks(True)
+        view.setMarkdown(text)
+        lay.addWidget(view)
+        lic = ROOT / "licenses"
+        row = QHBoxLayout()
+        if lic.is_dir():
+            b = QPushButton("Open license texts folder")
+            b.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(lic))))
+            row.addWidget(b)
+        row.addStretch()
+        bb = QDialogButtonBox(QDialogButtonBox.Close)
+        bb.rejected.connect(dlg.reject)
+        row.addWidget(bb)
+        lay.addLayout(row)
+        dlg.exec()
 
     def closeEvent(self, e) -> None:  # noqa: N802
         dirty = [ed for ed in self.editors() if ed.document().isModified()]
@@ -1136,6 +1561,9 @@ class IdeWindow(QMainWindow):
                 return
             if r == QMessageBox.SaveAll:
                 self.save_all()
+        self._save_layout()
+        self.ai.shutdown()
+        self.search.shutdown()
         self.runs.stop()
         self.terminal.shutdown()
         if self.lsp:

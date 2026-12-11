@@ -107,6 +107,10 @@ def apply(app) -> None:
     QSlider::sub-page:horizontal {{ background: {CYAN_DIM}; border-radius: 2px; }}
     QGroupBox {{ border: 1px solid {LINE}; border-radius: 8px; margin-top: 14px; padding-top: 8px; }}
     QGroupBox::title {{ subcontrol-origin: margin; left: 10px; padding: 0 4px; color: {MUTED}; }}
+    QCheckBox {{ spacing: 6px; }}
+    QCheckBox::indicator {{ width: 14px; height: 14px; border: 1px solid {LINE2}; border-radius: 4px; background: {BG2}; }}
+    QCheckBox::indicator:hover {{ border-color: {CYAN_DIM}; }}
+    QCheckBox::indicator:checked {{ background: {CYAN_DIM}; border-color: {CYAN}; }}
     QLabel#heroTitle {{ font-size: 30px; font-weight: 700; color: {TEXT}; }}
     QLabel#heroSub {{ color: {MUTED}; font-size: 13px; }}
     QLabel#sectionTitle {{ color: {CYAN}; font-weight: 700; letter-spacing: 2px; }}

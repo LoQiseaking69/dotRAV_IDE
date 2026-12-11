@@ -72,6 +72,9 @@ New-Item -ItemType Directory -Force build | Out-Null
   Set-Content build\version_info.txt -Encoding utf8
 pyinstaller installer\ravide.spec --noconfirm --clean --distpath dist --workpath build\pyi
 if ($LASTEXITCODE) { throw "pyinstaller failed" }
+# Commercial distribution: no PyQt, no GPL-only Qt modules, LGPL notices present.
+python tools\license_guard.py --bundle dist\RAVIDE
+if ($LASTEXITCODE) { throw "license guard failed - see the messages above" }
 
 Step "Smoke test: bundled toolchain"
 & dist\RAVIDE\_internal\toolchain\bin\tulpa.exe -V

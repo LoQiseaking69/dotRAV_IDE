@@ -10,4 +10,5 @@ opencv-python>=4.8
 mujoco>=3.0
 pyopengl>=3.1
 pyqtgraph>=0.13
+keyring>=24          # Tulpa AI API key in the OS credential store (MIT)
 
