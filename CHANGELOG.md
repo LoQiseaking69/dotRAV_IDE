@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.7.2 (unreleased)
+
+- **No crash when two copies start together.** On first run an installed IDE copies its sample
+  workspace and models to the user's folder. Two copies started at once (a second click while a
+  slow machine is still opening the first) both found that folder missing and both copied into
+  it; the slower one's copy failed on the folder the faster one had just made, and the IDE
+  aborted before its window opened (seen on the SephOS desktop image as a SIGABRT). The copy now
+  goes to a temporary name and is renamed into place; losing the race, or any copy error, is
+  logged and the IDE starts with what is there.
+
 ## 2.7.1 (2026-12-11)
 
 - **Fits the screen on launch.** On a screen smaller than 1440×860 (a laptop, a VM window) the IDE
