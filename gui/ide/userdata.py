@@ -50,16 +50,46 @@ def base() -> Path:
     for sub in ("workspace", "models"):
         src, dst = ROOT / sub, dest / sub
         if src.is_dir() and not dst.exists():
-            shutil.copytree(src, dst, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+            _copy_into_place(src, dst)
         elif src.is_dir():
             # add newly shipped sample projects/models without touching the user's edits
             for item in src.iterdir():
                 if not (dst / item.name).exists():
-                    if item.is_dir():
-                        shutil.copytree(item, dst / item.name)
-                    else:
-                        shutil.copy2(item, dst / item.name)
+                    _copy_into_place(item, dst / item.name)
     return dest
+
+
+def _copy_into_place(src: Path, dst: Path) -> None:
+    """Copy ``src`` (a folder or a file) to ``dst``, safely against a second IDE doing the same.
+
+    Two copies of the IDE started together (a double click on a slow machine) both found the user
+    folder missing and both copied into it; the slower copy's ``copytree`` then failed on the
+    folder the faster one had just made, and the IDE crashed before its window opened. The copy
+    now goes to a private temporary name and is renamed into place, so a reader never sees a
+    half-copied folder, and losing the race (or any copy error) leaves the other copy's result
+    in place and is logged instead of raised.
+    """
+    tmp = dst.with_name(f".{dst.name}.copy-{os.getpid()}")
+    try:
+        if src.is_dir():
+            shutil.copytree(src, tmp, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        else:
+            tmp.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, tmp)
+        if dst.exists():
+            return  # the other copy finished first
+        os.replace(tmp, dst)
+    except OSError as e:
+        if not dst.exists():
+            print(f".RAV IDE: could not copy {src} to {dst}: {e}", file=sys.stderr)
+    finally:
+        if tmp.is_dir():
+            shutil.rmtree(tmp, ignore_errors=True)
+        elif tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
 
 
 _BASE: Path | None = None
