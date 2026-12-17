@@ -275,10 +275,9 @@ class PackageClient:
         return self.run("entitlements", *(["--restore"] if restore else []))
 
     def owns(self, name: str) -> bool:
-        try:
-            ents = (self.entitlements().data or {}).get("entitlements") or []
-        except PackageError:
-            return False
+        """Whether this key holds an entitlement covering ``name``. Raises PackageError when the
+        entitlements can't be read, so a failed check is never mistaken for "not owned"."""
+        ents = (self.entitlements().data or {}).get("entitlements") or []
         return any(name in (e.get("packages") or []) for e in ents)
 
     def seller_status(self) -> Result:

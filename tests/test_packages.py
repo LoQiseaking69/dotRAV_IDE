@@ -652,3 +652,87 @@ def test_search_results_show_prices(qtbot, jobs):
     qtbot.addWidget(v)
     v.search()
     assert v.results.item(0).text().splitlines()[1].startswith("$1.99")
+
+
+class _HeldJobs:
+    """Jobs that hold every submission until released, to run callbacks out of order."""
+
+    def __init__(self):
+        self.held = []
+
+    def submit(self, fn, ok=None, err=None):
+        self.held.append((fn, ok, err))
+
+    def run(self, i):
+        fn, ok, err = self.held[i]
+        try:
+            v = fn()
+        except Exception as e:  # noqa: BLE001 - mirrors Jobs
+            err and err(e)
+        else:
+            ok and ok(v)
+
+
+def test_stale_ownership_read_does_not_undo_a_purchase(qtbot, tmp_path):
+    from gui.ide.packages_panel import PackageDetail
+    (tmp_path / "tulpa.json").write_text("{}")
+    c = PaidClient(project=str(tmp_path))
+    j = _HeldJobs()
+    w = PackageDetail("servo-pro", lambda: c, j)
+    qtbot.addWidget(w)
+    j.run(0)                                      # the page's info load submits the ownership read
+    read = len(j.held) - 1
+    w._set_owned(True)                            # a claim lands first
+    j.run(read)                                   # then the older read (owns -> False) finishes
+    assert w.owned and w.add_btn.isVisibleTo(w)
+
+
+def test_failed_ownership_read_shows_retry(qtbot, jobs, tmp_path):
+    from gui.ide.packages_panel import PackageDetail
+    from tulpa_bridge.packages import PackageError
+
+    class Broken(PaidClient):
+        def owns(self, name):
+            raise PackageError("timed out")
+    (tmp_path / "tulpa.json").write_text("{}")
+    w = PackageDetail("servo-pro", lambda: Broken(project=str(tmp_path)), jobs)
+    qtbot.addWidget(w)
+    assert "timed out" in w.banner.label.text() and w.banner.button.text() == "Retry"
+
+
+def test_owns_raises_when_entitlements_cannot_be_read():
+    from tulpa_bridge.packages import PackageClient, PackageError
+
+    class C(PackageClient):
+        def entitlements(self, restore=False):
+            raise PackageError("timed out")
+    with pytest.raises(PackageError):
+        C.__new__(C).owns("servo-pro")
+
+
+def test_restore_rechecks_open_pages_and_bundle_title_is_captured(qtbot, jobs, tmp_path):
+    from gui.ide import packages_panel as pp
+    (tmp_path / "tulpa.json").write_text("{}")
+    c = PaidClient(project=str(tmp_path))
+    page = pp.PackageDetail("servo-pro", lambda: c, jobs)
+    v = pp.PackagesView(lambda: c, jobs)
+    qtbot.addWidget(page)
+    qtbot.addWidget(v)
+    assert not page.owned
+    v.purchases_changed.connect(page.recheck_owned)   # what the IDE window wires for open tabs
+    c.owned_ = True
+    v._restore_purchases()
+    assert page.owned and page.add_btn.isVisibleTo(page)
+
+    titles = []
+    c.bundle_publish = lambda name, pkgs, price, title="", description="": titles.append(title) or c._r("bundle", "ok")
+    hj = _HeldJobs()
+    v.jobs = hj
+    v.bundle_name.setText("servo-kit")
+    v.bundle_pkgs.setText("servo-pro, servo-extras")
+    v.bundle_price.setText("7.99")
+    v.bundle_title.setText("Servo kit")
+    v._publish_bundle()
+    v.bundle_title.setText("edited while queued")
+    hj.run(0)
+    assert titles == ["Servo kit"]

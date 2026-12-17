@@ -210,22 +210,25 @@ class _SellMixin:
     def _restore_purchases(self) -> None:
         c = self.client
         self.jobs.submit(lambda: c.entitlements(restore=True),
-                         lambda r: self.banner.show_message(
-                             f"Restored {(r.data or {}).get('restored', 0)} purchase(s); "
-                             f"{len((r.data or {}).get('entitlements') or [])} on this key.", "ok"),
-                         self._error)
+                         self._restored, self._error)
+
+    def _restored(self, r: Result) -> None:
+        self.banner.show_message(f"Restored {(r.data or {}).get('restored', 0)} purchase(s); "
+                                 f"{len((r.data or {}).get('entitlements') or [])} on this key.", "ok")
+        self.purchases_changed.emit()   # open package pages re-check what this key owns
 
     def _publish_bundle(self) -> None:
         name = self.bundle_name.text().strip()
         pkgs = [x.strip() for x in self.bundle_pkgs.text().replace(" ", ",").split(",") if x.strip()]
         price = self.bundle_price.text().strip()
+        title = self.bundle_title.text().strip()
         why = check_price(price, bundle=True) or (None if name else "name the bundle") or \
             (None if len(pkgs) >= 2 else "list at least two of your packages")
         if why:
             self.banner.show_message(why, "error")
             return
         c = self.client
-        self.jobs.submit(lambda: c.bundle_publish(name, pkgs, price, self.bundle_title.text().strip()),
+        self.jobs.submit(lambda: c.bundle_publish(name, pkgs, price, title),
                          lambda r: self.banner.show_message(f"Bundle {name} published at {price_label(round(float(price.lstrip('$')) * 100))}", "ok"),
                          self._error)
 
@@ -239,6 +242,7 @@ class PackagesView(QWidget, _SellMixin):
     publish_requested = Signal(str)        # package folder
     status = Signal(str)
     changed = Signal()                     # the project's dependencies changed
+    purchases_changed = Signal()           # restored purchases: open package pages re-check ownership
 
     def __init__(self, client_fn: Callable[[], PackageClient], jobs: Optional[Jobs] = None, parent=None) -> None:
         super().__init__(parent)
@@ -769,6 +773,7 @@ class PackageDetail(QWidget):
         # paid packages: Buy opens HermiTech checkout; "I've paid" collects the entitlement
         self.price_cents: Optional[int] = None
         self.owned = False
+        self._own_gen = 0                  # bumps on every ownership change; stale reads are dropped
         self._session: Optional[str] = None
         self.buy_btn = QPushButton("Buy")
         self.buy_btn.setObjectName("primary")
@@ -849,8 +854,7 @@ class PackageDetail(QWidget):
         cents = p.get("price_cents")
         self.price_cents = cents if isinstance(cents, int) and cents > 0 else None
         if self.price_cents:
-            c = self.client
-            self.jobs.submit(lambda: c.owns(self.name), self._set_owned, lambda e: None)
+            self.recheck_owned()
         parts = [
             (f"<b>{price_label(self.price_cents)}</b> paid package" if self.price_cents else ""),
             html.escape(p.get("description") or ""),
@@ -898,7 +902,26 @@ class PackageDetail(QWidget):
             self.jobs.submit(lambda: c.docs(self.name, ver), self._show_docs,
                              lambda e: self.readme.setMarkdown(f"_README unavailable: {e}_"))
 
+    def recheck_owned(self) -> None:
+        """Ask which purchases this key holds. A read that finishes after a newer ownership change
+        (a claim, an owned Buy, another re-check) is ignored; a failed read shows Retry instead of Buy."""
+        if not self.price_cents:
+            return
+        self._own_gen += 1
+        gen, c, name = self._own_gen, self.client, self.name
+
+        def ok(owned: bool) -> None:
+            if gen == self._own_gen:
+                self.owned = bool(owned)
+                self._set_actions()
+
+        def err(e) -> None:
+            if gen == self._own_gen:
+                self.banner.show_message(f"Couldn't check whether you own {name}: {e}", "error", "Retry")
+        self.jobs.submit(lambda: c.owns(name), ok, err)
+
     def _set_owned(self, owned: bool) -> None:
+        self._own_gen += 1                 # invalidates any ownership read still in flight
         self.owned = bool(owned)
         self._set_actions()
 
