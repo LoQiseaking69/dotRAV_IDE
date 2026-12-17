@@ -30,7 +30,7 @@ and stay under it; the new license applies from 2.3.0.
 
 Paid packages sell for up to $3.00 each and library bundles for up to $10.00, through the
 Packages view. HermiTech's fee is 15% of a seller's last 90 days of sales under $1,000, 10% from
-$1,000 to $10,000 and 5% above. Selling packages doesn't by itself license shipping Tulpa or
+$1,000 to $10,000 and 5% above. Card processing (2.9% + 30¢ by default) is passed through to the seller. Selling packages doesn't by itself license shipping Tulpa or
 .RAV IDE inside your own product; that needs a commercial license.
 
 **Getting a license.** Request a quote at https://hermi-tech-web.vercel.app/pages/marketplace/#licensing

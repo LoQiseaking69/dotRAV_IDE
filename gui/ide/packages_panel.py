@@ -411,7 +411,7 @@ class PackagesView(QWidget, _SellMixin):
                              "packages together as a library bundle (up to $10.00). Selling needs a Developer Pro, "
                              "AI Suite or commercial license plan. HermiTech runs checkout and pays you through "
                              "Stripe; its fee is 15% of your last 90 days of sales under $1,000, 10% up to "
-                             "$10,000 and 5% above."))
+                             "$10,000 and 5% above, plus card processing (2.9% + 30¢)."))
         self.seller_info = _muted("")
         self.seller_info.setTextInteractionFlags(Qt.TextSelectableByMouse)
         lay.addWidget(self.seller_info)

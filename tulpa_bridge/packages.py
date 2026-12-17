@@ -339,12 +339,13 @@ def fee_text(status: dict) -> str:
     """A seller's current fee and the next step down, for the Sell panel."""
     pct = status.get("fee_percent")
     if pct is None:
-        return "HermiTech fee: 15% of your sales over the last 90 days under $1,000, 10% up to $10,000, 5% above."
+        return ("HermiTech fee: 15% of your sales over the last 90 days under $1,000, 10% up to $10,000, 5% above; "
+                "card processing (2.9% + 30¢) is passed through.")
     sales = price_label(status.get("trailing_90d_cents")) or "$0.00"
     nxt = status.get("next_tier") or {}
     tail = (f"; drops to {nxt.get('fee_percent')}% at {price_label(nxt.get('at_cents'))}"
             if nxt.get("at_cents") else "; the lowest tier")
-    return f"HermiTech fee: {pct}% (your last 90 days: {sales}){tail}."
+    return f"HermiTech fee: {pct}% (your last 90 days: {sales}){tail}; card processing (2.9% + 30¢) is passed through."
 
 
 def human_count(n: Any) -> str:

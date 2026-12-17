@@ -105,6 +105,8 @@ days, and the rate is recalculated at every sale:
 | $1,000 to $10,000 | 10% |
 | Over $10,000 | 5% |
 
+Card processing (2.9% + 30¢ by default) is passed through to the seller.
+
 Paid code is released only to keys that bought it. For paid packages, the registry's API tab shows
 the README and API reference but no examples. See the Tulpa
 [packages guide](https://tulpa-website.vercel.app/docs/packages.html#paid-packages-and-library-bundles).
