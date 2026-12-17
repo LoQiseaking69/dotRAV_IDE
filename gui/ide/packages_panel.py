@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QDialogBut
 
 from gui.ide import theme
 from tulpa_bridge.packages import (KINDS, SORTS, PackageClient, PackageError, Result, conflict_text, human_count,
-                                   installed_rows)
+                                   installed_rows, check_price, fee_text, price_label)
 
 SORT_LABELS = {"downloads": "Most downloaded", "recent": "Recently updated", "new": "Newest",
                "name": "Name", "rating": "Top rated"}
@@ -106,6 +106,12 @@ class Jobs(QObject):
 
 
 # --------------------------------------------------------------------------- small widgets
+def _open_url(url: str) -> None:
+    from PySide6.QtGui import QDesktopServices
+    from PySide6.QtCore import QUrl
+    QDesktopServices.openUrl(QUrl(url))
+
+
 def _muted(text: str = "") -> QLabel:
     lab = QLabel(text)
     lab.setWordWrap(True)
@@ -174,8 +180,58 @@ class Banner(QFrame):
         self.hide()
 
 
+class _SellMixin:
+    """Selling and purchase actions on the Publish page of :class:`PackagesView`."""
+
+    def refresh_seller(self) -> None:
+        c = self.client
+        if not c.sells():
+            self.seller_info.setText("This Tulpa toolchain can't buy or sell packages yet. Update Tulpa.")
+            return
+        self.seller_info.setText("checking…")
+        self.jobs.submit(c.seller_status, self._show_seller,
+                         lambda e: self.seller_info.setText(f"Seller status unavailable: {e}"))
+
+    def _show_seller(self, r: Result) -> None:
+        d = r.data or {}
+        if d.get("cert"):
+            self.seller_info.setText(f"✓ Selling as {d.get('plan')} · payouts to {d.get('account')}\n{fee_text(d)}")
+            self.seller_setup.setText("Payouts…")
+        else:
+            self.seller_info.setText(f"Not selling yet: {d.get('reason') or 'set up selling first.'}\n{fee_text(d)}")
+            self.seller_setup.setText("Set up selling…")
+
+    def _seller_setup(self) -> None:
+        c = self.client
+        self.jobs.submit(c.seller_link, lambda url: url and (_open_url(url), self.seller_info.setText(
+            "Finish in your browser (sign in, confirm your plan, set up Stripe payouts), then press Seller status.")),
+            lambda e: self.seller_info.setText(str(e)))
+
+    def _restore_purchases(self) -> None:
+        c = self.client
+        self.jobs.submit(lambda: c.entitlements(restore=True),
+                         lambda r: self.banner.show_message(
+                             f"Restored {(r.data or {}).get('restored', 0)} purchase(s); "
+                             f"{len((r.data or {}).get('entitlements') or [])} on this key.", "ok"),
+                         self._error)
+
+    def _publish_bundle(self) -> None:
+        name = self.bundle_name.text().strip()
+        pkgs = [x.strip() for x in self.bundle_pkgs.text().replace(" ", ",").split(",") if x.strip()]
+        price = self.bundle_price.text().strip()
+        why = check_price(price, bundle=True) or (None if name else "name the bundle") or \
+            (None if len(pkgs) >= 2 else "list at least two of your packages")
+        if why:
+            self.banner.show_message(why, "error")
+            return
+        c = self.client
+        self.jobs.submit(lambda: c.bundle_publish(name, pkgs, price, self.bundle_title.text().strip()),
+                         lambda r: self.banner.show_message(f"Bundle {name} published at {price_label(round(float(price.lstrip('$')) * 100))}", "ok"),
+                         self._error)
+
+
 # --------------------------------------------------------------------------- side bar view
-class PackagesView(QWidget):
+class PackagesView(QWidget, _SellMixin):
     """The Packages side bar page."""
 
     open_package = Signal(str)
@@ -347,6 +403,42 @@ class PackagesView(QWidget):
         lay.addWidget(self.publish_btn)
         lay.addWidget(_muted("Publishing validates the manifest, runs the package's tests and the security "
                              "scan, and shows the listing. Nothing is uploaded until you confirm."))
+        line2 = QFrame()
+        line2.setFrameShape(QFrame.HLine)
+        lay.addWidget(line2)
+        lay.addWidget(QLabel("<b>Sell packages</b>"))
+        lay.addWidget(_muted('Set "price" in tulpa.json (up to $3.00) to sell a package, or sell several of your '
+                             "packages together as a library bundle (up to $10.00). Selling needs a Developer Pro, "
+                             "AI Suite or commercial license plan. HermiTech runs checkout and pays you through "
+                             "Stripe; its fee is 15% of your last 90 days of sales under $1,000, 10% up to "
+                             "$10,000 and 5% above."))
+        self.seller_info = _muted("")
+        self.seller_info.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        lay.addWidget(self.seller_info)
+        srow = QHBoxLayout()
+        self.seller_btn = QPushButton("Seller status")
+        self.seller_btn.clicked.connect(self.refresh_seller)
+        self.seller_setup = QPushButton("Set up selling…")
+        self.seller_setup.clicked.connect(self._seller_setup)
+        self.restore_btn = QPushButton("Restore purchases")
+        self.restore_btn.clicked.connect(self._restore_purchases)
+        for b in (self.seller_btn, self.seller_setup, self.restore_btn):
+            srow.addWidget(b)
+        srow.addStretch()
+        lay.addLayout(srow)
+        bform = QFormLayout()
+        self.bundle_name = QLineEdit(placeholderText="bundle-name")
+        self.bundle_pkgs = QLineEdit(placeholderText="your-package, another-package")
+        self.bundle_price = QLineEdit(placeholderText="9.99")
+        self.bundle_title = QLineEdit(placeholderText="Title shown to buyers")
+        bform.addRow("Bundle", self.bundle_name)
+        bform.addRow("Packages", self.bundle_pkgs)
+        bform.addRow("Price (USD)", self.bundle_price)
+        bform.addRow("Title", self.bundle_title)
+        lay.addLayout(bform)
+        self.bundle_btn = QPushButton("Publish bundle")
+        self.bundle_btn.clicked.connect(self._publish_bundle)
+        lay.addWidget(self.bundle_btn)
         lay.addStretch()
         return scroll
 
@@ -434,7 +526,7 @@ class PackagesView(QWidget):
         self.rows = list(r.data or [])
         self.results.clear()
         for p in self.rows:
-            stats = [s for s in (_author_of(p), f"↓ {human_count(p.get('downloads'))}",
+            stats = [s for s in (price_label(p.get("price_cents")), _author_of(p), f"↓ {human_count(p.get('downloads'))}",
                                  f"★ {p['rating']}" if p.get("rating") else "", p.get("license") or "") if s]
             it = QListWidgetItem(f"{p.get('name')}   {p.get('latest') or '–'}\n"
                                  f"{'  ·  '.join(stats)}\n{p.get('description') or ''}")
@@ -674,7 +766,16 @@ class PackageDetail(QWidget):
         self.pin_btn.clicked.connect(self._pin)
         self.remove_btn = QPushButton("Remove")
         self.remove_btn.clicked.connect(self._remove)
-        for wdg in (self.version_pick, self.add_btn, self.pin_btn, self.remove_btn):
+        # paid packages: Buy opens HermiTech checkout; "I've paid" collects the entitlement
+        self.price_cents: Optional[int] = None
+        self.owned = False
+        self._session: Optional[str] = None
+        self.buy_btn = QPushButton("Buy")
+        self.buy_btn.setObjectName("primary")
+        self.buy_btn.clicked.connect(self._buy)
+        self.paid_btn = QPushButton("I've paid")
+        self.paid_btn.clicked.connect(self._claim)
+        for wdg in (self.buy_btn, self.paid_btn, self.version_pick, self.add_btn, self.pin_btn, self.remove_btn):
             head.addWidget(wdg)
         lay.addLayout(head)
         self.no_project = _muted("Open a project with a tulpa.json to install this package "
@@ -745,7 +846,13 @@ class PackageDetail(QWidget):
             label = "@" + o["handle"] if o.get("handle") else ident[:12] + "…"
             badge = " ✓" if o.get("verified") else ""
             who.append(f"<a href='author:{html.escape(ident)}'>{html.escape(label)}</a>{badge}")
+        cents = p.get("price_cents")
+        self.price_cents = cents if isinstance(cents, int) and cents > 0 else None
+        if self.price_cents:
+            c = self.client
+            self.jobs.submit(lambda: c.owns(self.name), self._set_owned, lambda e: None)
         parts = [
+            (f"<b>{price_label(self.price_cents)}</b> paid package" if self.price_cents else ""),
             html.escape(p.get("description") or ""),
             f"by {', '.join(who)}" if who else "",
             f"<b>{html.escape(str(latest.get('version', '–')))}</b> latest",
@@ -791,6 +898,42 @@ class PackageDetail(QWidget):
             self.jobs.submit(lambda: c.docs(self.name, ver), self._show_docs,
                              lambda e: self.readme.setMarkdown(f"_README unavailable: {e}_"))
 
+    def _set_owned(self, owned: bool) -> None:
+        self.owned = bool(owned)
+        self._set_actions()
+
+    def _buy(self) -> None:
+        c = self.client
+
+        def ok(r: Result) -> None:
+            d = r.data or {}
+            if d.get("owned"):
+                self._set_owned(True)
+                self.banner.show_message(f"You already own {self.name}.", "ok")
+                return
+            if str(d.get("url", "")).startswith("https://"):
+                self._session = d.get("session")
+                _open_url(d["url"])
+                self.banner.show_message("Checkout opened in your browser. Press “I've paid” when you're done.", "info")
+                self._set_actions()
+            else:
+                self.banner.show_message("Checkout didn't return a link.", "error")
+        self.jobs.submit(lambda: c.buy(self.name), ok, lambda e: self.banner.show_message(str(e), "error"))
+
+    def _claim(self) -> None:
+        if not self._session:
+            return
+        c, sid = self.client, self._session
+
+        def ok(r: Result) -> None:
+            if (r.data or {}).get("paid"):
+                self._session = None
+                self._set_owned(True)
+                self.banner.show_message(f"{self.name} is yours. Install it into this project.", "ok")
+            else:
+                self.banner.show_message("Payment hasn't gone through yet. Try again in a moment.", "info")
+        self.jobs.submit(lambda: c.claim(self.name, sid), ok, lambda e: self.banner.show_message(str(e), "error"))
+
     def _show_docs(self, r: Result) -> None:
         d = self.docs = r.data or {}
         self.readme.setMarkdown(d.get("readme") or "_This package has no README._")
@@ -822,8 +965,12 @@ class PackageDetail(QWidget):
         c = self.client
         proj = c.has_project()
         req = self._installed_req() if proj else None
+        locked = bool(self.price_cents) and not self.owned
         for wdg in (self.add_btn, self.version_pick):
-            wdg.setVisible(proj)
+            wdg.setVisible(proj and not locked)
+        self.buy_btn.setVisible(locked)
+        self.buy_btn.setText(f"Buy {price_label(self.price_cents)}" if self.price_cents else "Buy")
+        self.paid_btn.setVisible(locked and bool(self._session))
         self.no_project.setVisible(not proj)
         self.add_btn.setText("Update" if req else "Install")
         self.remove_btn.setVisible(proj and bool(req))
@@ -1018,7 +1165,8 @@ class PublishDialog(QDialog):
         for w in warnings:
             self.checks.addItem(f"! {w}")
         self.readme.setMarkdown(l.get("readme") or "_No README.md_")
-        rows = [("Kind", l.get("kind")), ("License", l.get("license")), ("Channel", l.get("channel")),
+        rows = [("Price", price_label(l.get("price_cents")) or "free"),
+                ("Kind", l.get("kind")), ("License", l.get("license")), ("Channel", l.get("channel")),
                 ("Tulpa", l.get("tulpa")), ("Platforms", ", ".join(l.get("platforms") or []) or "any"),
                 ("Capabilities", ", ".join(l.get("capabilities") or []) or "none"),
                 ("Keywords", ", ".join(l.get("keywords") or [])), ("Authors", ", ".join(l.get("authors") or [])),

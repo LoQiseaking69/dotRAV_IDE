@@ -522,3 +522,133 @@ def test_packages_view_in_the_ide_window(qtbot, tmp_path, monkeypatch):
         w.pkg_jobs.wait()
         w.ai.shutdown()
         w.search.shutdown()
+
+
+# --------------------------------------------------------------------------- paid packages
+def test_price_helpers_match_the_registry_rules():
+    assert packages.price_label(250) == "$2.50" and packages.price_label(123456) == "$1,234.56"
+    assert packages.price_label(None) == "" and packages.price_label(0) == ""
+    assert packages.check_price("2.5") is None and packages.check_price("$3") is None
+    assert packages.check_price("") is None                          # blank = free
+    assert "between $0.50 and $3.00" in packages.check_price("3.01")
+    assert "between $0.50 and $3.00" in packages.check_price("0.49")
+    assert "isn't a USD amount" in packages.check_price("1.234")
+    assert packages.check_price("10", bundle=True) is None
+    assert "between $0.50 and $10.00" in packages.check_price("10.01", bundle=True)
+    assert packages.check_price("", bundle=True) == "a bundle needs a price"
+    assert "10%" in packages.fee_text({"fee_percent": 10, "trailing_90d_cents": 150000,
+                                       "next_tier": {"at_cents": 1000000, "fee_percent": 5}})
+    assert "15%" in packages.fee_text({})
+
+
+class PaidClient(FakeClient):
+    """A paid package (servo-pro, $2.50) and a HermiTech checkout."""
+
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        self.paid = False
+        self.owned_ = False
+
+    def info(self, name, offline=False):
+        r = super().info(name, offline)
+        r.data["price_cents"] = 250
+        return r
+
+    def owns(self, name):
+        self.calls.append(f"owns {name}")
+        return self.owned_
+
+    def buy(self, name, bundle=False):
+        return self._r(f"buy {name}", {"url": "https://checkout.stripe.test/cs_1", "session": "cs_1",
+                                       "price_cents": 250, "owned": False})
+
+    def claim(self, name, session, bundle=False):
+        return self._r(f"claim {name} {session}", {"paid": self.paid})
+
+    def sells(self):
+        return True
+
+    def seller_status(self):
+        return self._r("seller", {"eligible": True, "plan": "developer-pro", "account": "acct_1", "cert": {"v": 1},
+                                  "fee_percent": 15, "trailing_90d_cents": 0,
+                                  "next_tier": {"at_cents": 100000, "fee_percent": 10}})
+
+    def seller_link(self):
+        self.calls.append("seller link")
+        return "https://hermi-tech-web.vercel.app/pages/portal/?sell=abc"
+
+    def entitlements(self, restore=False):
+        return self._r(f"entitlements {restore}", {"entitlements": [{"item": "pkg:servo-pro"}], "restored": 1})
+
+    def bundle_publish(self, name, pkgs, price, title="", description=""):
+        return self._r(f"bundle {name} {','.join(pkgs)} {price}", "ok")
+
+
+def test_paid_package_page_buys_then_installs(qtbot, jobs, tmp_path, monkeypatch):
+    from gui.ide import packages_panel as pp
+    opened = []
+    monkeypatch.setattr(pp, "_open_url", opened.append)
+    (tmp_path / "tulpa.json").write_text("{}")
+    c = PaidClient(project=str(tmp_path))
+    c.deps = {}
+    w = pp.PackageDetail("servo-pro", lambda: c, jobs)
+    qtbot.addWidget(w)
+    assert "$2.50" in w.meta.text() and "owns servo-pro" in c.calls
+    assert w.buy_btn.isVisibleTo(w) and w.buy_btn.text() == "Buy $2.50"
+    assert not w.add_btn.isVisibleTo(w) and not w.paid_btn.isVisibleTo(w)
+    w._buy()
+    assert opened == ["https://checkout.stripe.test/cs_1"] and w.paid_btn.isVisibleTo(w)
+    w._claim()                                    # not paid yet: still locked
+    assert "claim servo-pro cs_1" in c.calls and w.buy_btn.isVisibleTo(w)
+    c.paid = True
+    w._claim()
+    assert w.owned and not w.buy_btn.isVisibleTo(w) and w.add_btn.isVisibleTo(w)
+    w._install()
+    assert "add servo-pro None" in c.calls
+
+
+def test_owned_paid_package_installs_directly(qtbot, jobs, tmp_path):
+    from gui.ide.packages_panel import PackageDetail
+    (tmp_path / "tulpa.json").write_text("{}")
+    c = PaidClient(project=str(tmp_path))
+    c.owned_ = True
+    w = PackageDetail("servo-pro", lambda: c, jobs)
+    qtbot.addWidget(w)
+    assert not w.buy_btn.isVisibleTo(w) and w.add_btn.isVisibleTo(w)
+
+
+def test_sell_panel_status_setup_restore_and_bundles(qtbot, jobs, monkeypatch):
+    from gui.ide import packages_panel as pp
+    opened = []
+    monkeypatch.setattr(pp, "_open_url", opened.append)
+    c = PaidClient()
+    v = pp.PackagesView(lambda: c, jobs)
+    qtbot.addWidget(v)
+    v.refresh_seller()
+    assert "developer-pro" in v.seller_info.text() and "15%" in v.seller_info.text()
+    v._seller_setup()
+    assert opened == ["https://hermi-tech-web.vercel.app/pages/portal/?sell=abc"]
+    v._restore_purchases()
+    assert "entitlements True" in c.calls and "Restored 1" in v.banner.label.text()
+    v.bundle_name.setText("servo-kit")
+    v.bundle_pkgs.setText("servo-pro, servo-extras")
+    v.bundle_price.setText("12.00")
+    v._publish_bundle()                           # over the $10 cap: refused before calling tulpa
+    assert not any(str(x).startswith("bundle") for x in c.calls)
+    v.bundle_price.setText("7.99")
+    v._publish_bundle()
+    assert "bundle servo-kit servo-pro,servo-extras 7.99" in c.calls
+
+
+def test_search_results_show_prices(qtbot, jobs):
+    from gui.ide.packages_panel import PackagesView
+
+    class C(FakeClient):
+        def search(self, *a, **k):
+            r = super().search(*a, **k)
+            r.data[0]["price_cents"] = 199
+            return r
+    v = PackagesView(lambda: C(), jobs)
+    qtbot.addWidget(v)
+    v.search()
+    assert v.results.item(0).text().splitlines()[1].startswith("$1.99")

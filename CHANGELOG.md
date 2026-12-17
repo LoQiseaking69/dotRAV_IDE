@@ -2,6 +2,15 @@
 
 ## 2.7.2 (unreleased)
 
+- **Paid packages and bundles in the Packages view.** Prices show in search results, on package
+  pages and in the publish preview. Paid package pages have **Buy** (HermiTech checkout in the
+  browser) and **I've paid**, which collects the purchase for your publisher key and unlocks
+  **Install**. The Publish page has a **Sell packages** section: seller status with HermiTech's
+  current fee (15%, 10% or 5% by your last 90 days of sales), **Set up selling…** (plan check and
+  Stripe payouts), **Restore purchases**, and bundle publishing (up to $10). Packages sell for up to
+  $3.00. This needs a Tulpa toolchain with `tulpa pkg buy`, `entitlements`, `seller` and `bundle`;
+  older toolchains keep browsing and installing free packages. See docs/packages.md.
+
 - **No crash when two copies start together.** On first run an installed IDE copies its sample
   workspace and models to the user's folder. Two copies started at once (a second click while a
   slow machine is still opening the first) both found that folder missing and both copied into
