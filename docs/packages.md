@@ -72,6 +72,45 @@ it means losing the ability to publish new versions of your packages.
 The view uses exactly the flow any developer has on the command line:
 `tulpa pkg publish --preview`, then `tulpa pkg publish --yes` after you confirm.
 
+## Paid packages and bundles
+
+Some packages cost money: up to **$3.00** for a package, or up to **$10.00** for a **library
+bundle** of one developer's packages. Search results and package pages show the price.
+
+**Buying.** On a paid package's page, **Buy $2.50** opens HermiTech checkout in your browser. After
+paying, press **I've paid**: the IDE collects your *entitlement* (a HermiTech-signed receipt for
+your publisher key) and **Install** appears. Purchases cover every version, and they belong to
+your publisher key, so on another computer with the same key press **Restore purchases** on the
+Publish page. In a terminal the same steps are `tulpa pkg buy <name> --wait` and
+`tulpa pkg entitlements --restore`.
+
+**Selling.** Selling needs a Developer Pro, AI Suite or Tulpa commercial license plan.
+
+1. On the Publish page press **Set up selling…**. A HermiTech page opens: sign in, confirm your plan
+   and set up payouts with Stripe.
+2. Press **Seller status**. Once payouts are set up it shows your plan, your payout account and
+   HermiTech's current fee, and it saves your *seller certificate*. Press it again to renew the
+   certificate, which lasts 30 days.
+3. Add `"price": "2.50"` to the package's `tulpa.json` (USD, $0.50 to $3.00) and publish as usual.
+   The preview shows the price.
+4. To sell a bundle, fill in **Bundle**, **Packages** (two or more of your own), **Price** (up to $10)
+   and **Title**, then press **Publish bundle**.
+
+HermiTech runs checkout and pays out through Stripe. Its fee is set by your sales over the last 90
+days, and the rate is recalculated at every sale:
+
+| Your sales over the last 90 days | HermiTech fee |
+|---|---|
+| Under $1,000 | 15% |
+| $1,000 to $10,000 | 10% |
+| Over $10,000 | 5% |
+
+Card processing (2.9% + 30¢ by default) is passed through to the seller.
+
+Paid code is released only to keys that bought it. For paid packages, the registry's API tab shows
+the README and API reference but no examples. See the Tulpa
+[packages guide](https://tulpa-website.vercel.app/docs/packages.html#paid-packages-and-library-bundles).
+
 ## Registry and offline use
 
 - **Settings ▸ Package Registry…** sets the registry for browsing and publishing (`https://…`,

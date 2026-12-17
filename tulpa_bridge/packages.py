@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -22,6 +23,35 @@ KINDS = ("library", "robotics", "sim-backend", "language-extension", "ide-plugin
          "runtime-integration", "tool")
 # commands this module needs that older toolchains don't have
 REQUIRED = ("outdated", "author", "whoami", "pin", "resolve")
+# paid packages need these too; older toolchains still browse and install free packages
+COMMERCE = ("buy", "entitlements", "seller", "bundle")
+MAX_PACKAGE_PRICE = 3.00    # USD, per package
+MAX_BUNDLE_PRICE = 10.00    # USD, per library bundle
+# HermiTech's fee on a sale, by the seller's sales over the last 90 days (see the Sell panel)
+FEE_TIERS = ((1_000, 15), (10_000, 10), (None, 5))
+
+
+def price_label(cents: Any) -> str:
+    """'$2.50' for 250; '' for free (None/0/garbage)."""
+    try:
+        c = int(cents)
+    except (TypeError, ValueError):
+        return ""
+    return f"${c // 100:,}.{c % 100:02d}" if c > 0 else ""
+
+
+def check_price(text: str, bundle: bool = False) -> Optional[str]:
+    """None if ``text`` is a valid price (or blank = free), else why not. Mirrors the registry's rule."""
+    t = (text or "").strip().lstrip("$")
+    if not t or t in ("0", "0.0", "0.00"):
+        return None if not bundle else "a bundle needs a price"
+    top = MAX_BUNDLE_PRICE if bundle else MAX_PACKAGE_PRICE
+    if not re.fullmatch(r"\d{0,6}(\.\d{1,2})?", t) or t == ".":
+        return f"'{text}' isn't a USD amount like 2.50"
+    v = float(t)
+    if v < 0.5 or v > top:
+        return f"price must be between $0.50 and ${top:.2f}"
+    return None
 
 
 class PackageError(Exception):
@@ -74,6 +104,7 @@ class PackageClient:
         self.registry = registry or None
         self.timeout = timeout
         self._supported: Optional[bool] = None
+        self._help: str = ""
 
     # ------------------------------------------------------------------ plumbing
     def available(self) -> Optional[str]:
@@ -83,7 +114,7 @@ class PackageClient:
         if self._supported is None:
             try:
                 r = self.tc.run("pkg", "help", timeout=20)
-                text = (r.stdout or "") + (r.stderr or "")
+                text = self._help = (r.stdout or "") + (r.stderr or "")
                 self._supported = all(f"  {c}" in text for c in REQUIRED)
             except (OSError, subprocess.SubprocessError):
                 self._supported = False
@@ -224,6 +255,57 @@ class PackageClient:
                 return Result(data, e.offline)
             raise
 
+    # ------------------------------------------------------------------ paid packages
+    def sells(self) -> bool:
+        """True if this toolchain can buy and sell paid packages."""
+        if self.available() is not None:
+            return False
+        return all(f"  {c}" in self._help for c in COMMERCE)
+
+    def buy(self, name: str, bundle: bool = False) -> Result:
+        """Starts HermiTech checkout. ``data``: {url, session, price_cents, owned}."""
+        return self.run("buy", name, *(["--bundle"] if bundle else []))
+
+    def claim(self, name: str, session: str, bundle: bool = False) -> Result:
+        """After paying: collects the entitlement. ``data``: {paid: bool, entitlement?}."""
+        return self.run("buy", name, *(["--bundle"] if bundle else []), "--claim", session)
+
+    def entitlements(self, restore: bool = False) -> Result:
+        """``data``: {entitlements: [...], restored: n}."""
+        return self.run("entitlements", *(["--restore"] if restore else []))
+
+    def owns(self, name: str) -> bool:
+        """Whether this key holds an entitlement covering ``name``. Raises PackageError when the
+        entitlements can't be read, so a failed check is never mistaken for "not owned"."""
+        ents = (self.entitlements().data or {}).get("entitlements") or []
+        return any(name in (e.get("packages") or []) for e in ents)
+
+    def seller_status(self) -> Result:
+        """``data``: {eligible, plan, account, payouts_enabled, fee_percent, trailing_90d_cents, next_tier, cert, reason}."""
+        return self.run("seller", "status")
+
+    def seller_link(self) -> str:
+        """The HermiTech page that links this publisher key to a selling plan and Stripe payouts."""
+        return str((self.run("seller", "link").data or {}).get("url") or "")
+
+    def bundle_info(self, name: str) -> Result:
+        return self.run("bundle", "info", name)
+
+    def bundle_publish(self, name: str, packages_: list[str], price: str, title: str = "",
+                       description: str = "") -> Result:
+        why = check_price(price, bundle=True)
+        if why:
+            raise PackageError(why)
+        args = ["bundle", "publish", name, *packages_, "--price", price.strip().lstrip("$")]
+        if title:
+            args += ["--title", title]
+        if description:
+            args += ["--description", description]
+        return self.run(*args, json_out=False)
+
+    def bundle_remove(self, name: str) -> Result:
+        return self.run("bundle", "remove", name, json_out=False)
+
     def publish(self, package_dir: str, run_tests: bool = True) -> Result:
         """Uploads. Only call after the user confirmed the preview; passes --yes for that reason."""
         args = ["publish", "--yes"] + ([] if run_tests else ["--no-tests"])
@@ -250,6 +332,19 @@ def conflict_text(resolve: Optional[dict]) -> Optional[str]:
     if resolve and resolve.get("ok") is False:
         return str(resolve.get("error") or "the dependencies don't resolve")
     return None
+
+
+def fee_text(status: dict) -> str:
+    """A seller's current fee and the next step down, for the Sell panel."""
+    pct = status.get("fee_percent")
+    if pct is None:
+        return ("HermiTech fee: 15% of your sales over the last 90 days under $1,000, 10% up to $10,000, 5% above; "
+                "card processing (2.9% + 30¢) is passed through.")
+    sales = price_label(status.get("trailing_90d_cents")) or "$0.00"
+    nxt = status.get("next_tier") or {}
+    tail = (f"; drops to {nxt.get('fee_percent')}% at {price_label(nxt.get('at_cents'))}"
+            if nxt.get("at_cents") else "; the lowest tier")
+    return f"HermiTech fee: {pct}% (your last 90 days: {sales}){tail}; card processing (2.9% + 30¢) is passed through."
 
 
 def human_count(n: Any) -> str:

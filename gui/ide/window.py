@@ -288,6 +288,7 @@ class IdeWindow(QMainWindow):
         self.packages.publish_requested.connect(self.publish_package)
         self.packages.status.connect(lambda m: self.statusBar().showMessage(m, 6000))
         self.packages.changed.connect(self._packages_changed)
+        self.packages.purchases_changed.connect(self._purchases_changed)
         self.sidebar.add_page("packages", "Packages", self.packages)
         self.d_side = self._dock("Explorer", self.sidebar, Qt.LeftDockWidgetArea)
         self.d_side.setObjectName("SideBar")
@@ -1220,6 +1221,13 @@ class IdeWindow(QMainWindow):
                 self.tabs.setCurrentIndex(i)
                 return w
         return None
+
+    def _purchases_changed(self) -> None:
+        """Purchases were restored: every open package page re-checks what this key owns."""
+        for i in range(self.tabs.count()):
+            w = self.tabs.widget(i)
+            if getattr(w, "pkg_tab", (None,))[0] == "package" and hasattr(w, "recheck_owned"):
+                w.recheck_owned()
 
     def open_package(self, name: str) -> None:
         if self._package_tab("package", name):
