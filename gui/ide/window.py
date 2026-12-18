@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (QApplication, QComboBox, QDialog, QDialogButtonBo
                                QMessageBox, QPushButton, QScrollArea, QSlider, QTabWidget, QTextBrowser,
                                QToolBar, QToolButton, QVBoxLayout, QWidget)
 
-from gui.ide import theme
+from gui.ide import loqi, theme
 from gui.ide.activity import ActivityBar, RunPanel, SearchPanel, SideBar, explorer_page
 from gui.ide.editor import CodeEditor, FindBar
 from gui.ide.machine_view import MachinesView
@@ -505,6 +505,11 @@ class IdeWindow(QMainWindow):
         self._act(h, "Proving Safety", lambda: self._open_doc("safety.md"))
         self._act(h, "Driver SDK", lambda: self._open_doc("drivers.md"))
         self._act(h, "Native && Embedded Targets", lambda: self._open_doc("embedded.md"))
+        h.addSeparator()
+        self._act(h, "LoQi Workspace && Plans…", self.show_loqi,
+                  tip="Cloud sandboxes, encrypted team spaces and Dev Hub bounties")
+        self._act(h, "Get HermiTech Support…", lambda: QDesktopServices.openUrl(QUrl(loqi.SUPPORT_URL)))
+        h.addSeparator()
         self._act(h, "Diagnostics (toolchain, 3-D, co-sim)…", self.doctor)
         self._act(h, "Open-Source Licenses", self.show_licenses)
         self._act(h, "About .RAV IDE", self.about)
@@ -1193,6 +1198,23 @@ class IdeWindow(QMainWindow):
                 self.open_file(str(c))
                 return
         QDesktopServices.openUrl(QUrl("https://github.com/LoQiseaking69/Tulpa/tree/main/docs"))
+
+    def show_loqi(self) -> None:
+        """What LoQi adds, its plans and support, with links to sign up and to support."""
+        box = QMessageBox(self)
+        box.setWindowTitle("LoQi Workspace")
+        box.setIcon(QMessageBox.Information)
+        box.setTextFormat(Qt.RichText)
+        box.setText(loqi.offer_html())
+        open_btn = box.addButton("Open LoQi plans", QMessageBox.AcceptRole)
+        support_btn = box.addButton("See support plans", QMessageBox.ActionRole)
+        box.addButton(QMessageBox.Close)
+        self._loqi_box = box  # kept for tests
+        box.exec()
+        if box.clickedButton() is open_btn:
+            QDesktopServices.openUrl(QUrl(loqi.plans_url(self.settings.value("loqi/url", "") or None)))
+        elif box.clickedButton() is support_btn:
+            QDesktopServices.openUrl(QUrl(loqi.SUPPORT_URL))
 
     def about(self) -> None:
         QMessageBox.about(self, "About .RAV IDE",

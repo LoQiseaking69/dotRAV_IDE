@@ -125,3 +125,18 @@ def test_window_fits_small_screens(window, qtbot):
     assert window.activity.buttons["sim"].isChecked() is False
     window._activity_toggle("sim", True)                # and opens from the activity bar
     assert window._sim_shown()
+
+
+def test_help_menu_offers_loqi(window, qtbot, monkeypatch):
+    from PySide6.QtCore import QTimer
+    from PySide6.QtGui import QDesktopServices
+    from gui.ide import loqi
+    help_menu = next(a.menu() for a in window.menuBar().actions() if a.text() == "&Help")
+    texts = [a.text() for a in help_menu.actions()]
+    assert "LoQi Workspace && Plans…" in texts and "Get HermiTech Support…" in texts
+    opened = []
+    monkeypatch.setattr(QDesktopServices, "openUrl", staticmethod(lambda u: opened.append(u.toString()) or True))
+    QTimer.singleShot(0, lambda: window._loqi_box.buttons()[0].click())
+    window.show_loqi()
+    assert "$15/mo" in window._loqi_box.text()
+    assert opened == [loqi.DEFAULT_LOQI_URL + "/settings"]

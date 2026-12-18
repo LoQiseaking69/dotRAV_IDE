@@ -2,6 +2,12 @@
 
 ## 2.7.2 (unreleased)
 
+- **LoQi from the Help menu.** **Help ▸ LoQi Workspace & Plans…** explains what LoQi adds (cloud
+  Tulpa and SephOS sandboxes, encrypted team spaces, Dev Hub bounties) with its plans (Community
+  free, Pro $15/mo, Team $24/member/mo) and HermiTech support (Priority $149/mo, Premium $499/mo,
+  extra hours $95), and opens LoQi's plan page or the support page. **Help ▸ Get HermiTech
+  Support…** goes straight to support. The LoQi address can be overridden with the `loqi/url`
+  setting.
 - **Paid packages and bundles in the Packages view.** Prices show in search results, on package
   pages and in the publish preview. Paid package pages have **Buy** (HermiTech checkout in the
   browser) and **I've paid**, which collects the purchase for your publisher key and unlocks
