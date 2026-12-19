@@ -10,7 +10,7 @@ from __future__ import annotations
 from html import escape
 
 DEFAULT_LOQI_URL = "https://loqi-production-4ca3fdb4.up.railway.app"
-SUPPORT_URL = "https://hermitech.com/pages/loqi/#plans"
+SUPPORT_URL = "https://hermi-tech-web.vercel.app/pages/loqi/#plans"
 
 PLANS = (
     ("Community", "Free", "10 sandbox hours a month, 1 sandbox at a time"),
