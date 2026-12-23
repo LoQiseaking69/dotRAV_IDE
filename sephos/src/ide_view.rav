@@ -1,0 +1,1446 @@
+# The .RAV IDE workbench, drawn with tulpa-ui:
+#
+#   menu bar      File Edit View Run Simulator Tulpa AI Help · the project · the command search
+#   tool bar      run target · Run · Stop · Test Verify Prove Check · Native Firmware Bundle · Diagram
+#   body          activity bar · side bar (Explorer + Outline, Search, Run, Machines) · editor area
+#                 (tabs, breadcrumbs, the editor or Welcome, waveforms, diagrams) · Tulpa AI
+#   bottom dock   Console · Tulpa Terminal · Problems · Proofs
+#   status bar    state · problems · position · Tulpa version
+#
+# Menus, the command palette and dialogs float over the workbench: the window is a one-cell grid,
+# and the overlay is its second child, drawn (and hit first) on top.
+
+import "tulpa-ui" as ui
+from "tulpa-ui" import Column, Row, Box, Text, Button, Canvas, Spacer, Style, Grid, rect_op, text_op, image_op
+from "edit/view" import T, MONO, find_bar, draw_editor, draw_panel, field_ops, LANG_DOT
+from "edit/editor" import basename, pretty_path, dirname
+from "project" import kind_label
+from "vcd" import value_at, show_value
+from "theme" import C
+from "commands" import MENUS, menu_items
+from "outline" import outline_of, kind_letter
+from "ai" import code_blocks
+
+const RAV = "#a78bfa"
+const ACT_W = 50
+const ROW_H = 24.0
+const MENU_H = 34
+const TOOL_H = 40
+const TAB_H = 36
+const STATUS_H = 26
+const NAME_W = 190
+const LANE_H = 30
+const BOX_W = 150
+const BOX_H = 44
+const GAP = 56
+
+fn _hover(ide, key) { ide.app != nil and ide.app.hover == key }
+
+# a quiet button: text, with a raised look on hover or when on
+fn _btn(ide, label, on_click, key, on = false, tone = nil, disabled = false) {
+    let hov = _hover(ide, key)
+    let color = if disabled { C.faint } else { if tone != nil { tone } else { if on { C.text } else { if hov { C.text } else { "#b5c1d1" } } } }
+    Box([Text(label, style: Style(font_size: 13, color: color))], key: key,
+        on_click: if disabled { nil } else { on_click },
+        style: Style(padding: [5, 10], border_radius: 6, align: "center",
+                     background: if on { C.accent_bg } else { if hov and not disabled { C.hover } else { nil } },
+                     cursor: if disabled { nil } else { "pointer" }))
+}
+
+# a filled button for the main action of a page
+fn _primary(ide, label, on_click, key) {
+    let hov = _hover(ide, key)
+    Box([Text(label, style: Style(font_size: 13, color: "#05222a", font_weight: "bold"))], key: key, on_click: on_click,
+        style: Style(padding: [8, 16], border_radius: 8, background: if hov { C.accent_soft } else { C.accent }, cursor: "pointer"))
+}
+
+fn _ghost(ide, label, on_click, key) {
+    let hov = _hover(ide, key)
+    Box([Text(label, style: Style(font_size: 13, color: C.text))], key: key, on_click: on_click,
+        style: Style(padding: [8, 16], border_radius: 8, border_width: 1, border_color: if hov { C.accent } else { C.line2 },
+                     background: if hov { C.hover } else { C.raised }, cursor: "pointer"))
+}
+
+fn _vline() { Box([], style: Style(width: 1, background: C.line)) }
+fn _hline() { Box([], style: Style(height: 1, background: C.line)) }
+
+fn _label(text, size = 11, color = nil) {
+    Text(text, style: Style(font_size: size, color: if color != nil { color } else { C.dim }, font_weight: "bold"))
+}
+
+# ---- the window ----
+
+fn view(ide) {
+    let ed = ide.ed
+    ed.metrics()
+    let main = Column([
+        menu_bar(ide),
+        tool_bar(ide),
+        Row([
+            activity_bar(ide),
+            if ide.side_open { side(ide) } else { nil },
+            if ide.side_open { splitter(ide, "side") } else { nil },
+            Column([
+                centre_tabs(ide),
+                if ide.centre == "editor" { breadcrumbs(ide) } else { nil },
+                if ed.find_open and ide.centre == "editor" { find_bar(ed) } else { nil },
+                centre(ide),
+                if ide.bottom_open { splitter(ide, "bottom") } else { nil },
+                if ide.bottom_open { bottom(ide) } else { nil },
+            ], style: Style(grow: 1, shrink: 1, align: "stretch")),
+            if ide.ai.open { splitter(ide, "ai") } else { nil },
+            if ide.ai.open { ai_panel(ide) } else { nil },
+        ], style: Style(grow: 1, align: "stretch")),
+        status_bar(ide),
+    ], style: Style(background: C.bg, color: C.text, grid_row: 1, grid_column: 1))
+    let over = overlay(ide)
+    Grid(if over != nil { [main, over] } else { [main] }, style: Style(columns: ["1fr"], rows: ["1fr"], background: C.bg, grow: 1))
+}
+
+fn splitter(ide, what) {
+    let v = what != "bottom"
+    let key = f"split-{what}"
+    Canvas(|b| {
+        let on = _hover(ide, key) or (ide.drag != nil and ide.drag.what == what)
+        let c = if on { C.accent } else { C.line }
+        if v { [rect_op(b.x + 2, b.y, if on { 2 } else { 1 }, b.h, fill: c)] } else { [rect_op(b.x, b.y + 2, b.w, if on { 2 } else { 1 }, fill: c)] }
+    }, key: key, on_mouse: |e| ide.splitter(what, e),
+       style: Style(width: if v { 5 } else { nil }, height: if v { nil } else { 5 }, cursor: if v { "ew-resize" } else { "ns-resize" }))
+}
+
+# ---- the menu bar ----
+
+fn menu_bar(ide) {
+    let items = [Canvas(|b| draw_mark(b), key: "mark", style: Style(width: 34, height: MENU_H))]
+    for m in MENUS {
+        let name = m
+        let key = f"menu-{m}"
+        let on = ide.menu == m
+        let hov = _hover(ide, key)
+        items.push(Box([Text(m, style: Style(font_size: 13, color: if on or hov { C.text } else { "#aab6c6" }))], key: key,
+                       on_click: |e| { ide.menu = if ide.menu == name { "" } else { name } },
+                       style: Style(padding: [0, 10], align: "center", height: MENU_H - 8, border_radius: 6,
+                                    background: if on { C.raised2 } else { if hov { C.hover } else { nil } }, cursor: "pointer")))
+    }
+    let proj = ide.project.name
+    let ck = "cmd-search"
+    let chov = _hover(ide, ck)
+    Row(items + [
+        Spacer(),
+        Box([
+            Canvas(|b| [rect_op(b.x + 1, b.y + 6, 9, 9, radius: 5, border_width: 2, border_color: C.dim), rect_op(b.x + 9, b.y + 14, 4, 4, radius: 2, fill: C.dim)], key: "search-icon", style: Style(width: 14, height: 24)),
+            Text(f"{proj}  ·  Search or run a command", style: Style(font_size: 12, color: C.dim)),
+            Spacer(),
+            Text("Ctrl+Shift+P", style: Style(font_size: 11, color: C.faint, font_family: MONO)),
+        ], key: ck, on_click: |e| ide.open_palette(),
+           style: Style(direction: "row", align: "center", gap: 8, width: 420, height: 24, padding: [0, 10], border_radius: 7,
+                        border_width: 1, border_color: if chov { C.line2 } else { C.line }, background: if chov { C.raised2 } else { C.raised }, cursor: "pointer")),
+        Spacer(),
+        _btn(ide, if ide.side_open { "◧" } else { "▢" }, |e| ide.command("toggle_side"), "lay-side", ide.side_open),
+        _btn(ide, "⬓", |e| ide.command("toggle_bottom"), "lay-bottom", ide.bottom_open),
+        _btn(ide, "✦ Tulpa AI", |e| ide.toggle_ai(), "lay-ai", ide.ai.open, if ide.ai.open { RAV } else { nil }),
+    ], style: Style(height: MENU_H, align: "center", gap: 2, padding: [0, 8, 0, 4], background: C.chrome))
+}
+
+# the circuit raven's eye: a small cyan diamond in a ring
+fn draw_mark(b) {
+    let cx = b.x + 18
+    let cy = b.y + b.h / 2
+    [rect_op(cx - 9, cy - 9, 18, 18, radius: 5, fill: C.accent_bg, border_width: 1, border_color: C.accent),
+     rect_op(cx - 3, cy - 3, 6, 6, radius: 3, fill: C.accent)]
+}
+
+# ---- the tool bar ----
+
+fn tool_bar(ide) {
+    let ed = ide.ed
+    let cs = ide.configs()
+    let target = if len(cs) > 0 { cs[clamp(ide.run_sel, 0, len(cs) - 1)].name } else { "No run target" }
+    let running = ed.run_proc != nil
+    let native = ide.native_note()
+    let tk = "run-target"
+    let thov = _hover(ide, tk)
+    let tool = |label, id, kind| _btn(ide, label, |e| ide.run_current(kind), f"tool-{id}")
+    Row([
+        Box([
+            Box([], style: Style(width: 8, height: 8, border_radius: 4, background: if running { C.green } else { C.accent })),
+            Text(target, style: Style(font_size: 13, color: C.text, shrink: 1)),
+            Spacer(),
+            Text("▾", style: Style(font_size: 12, color: C.dim)),
+        ], key: tk, on_click: |e| ide.pick_config(),
+           style: Style(direction: "row", align: "center", gap: 8, width: 236, height: 28, padding: [0, 10], border_radius: 7,
+                        border_width: 1, border_color: if thov { C.accent } else { C.line2 }, background: C.raised, cursor: "pointer")),
+        Box([Text("▶  Run", style: Style(font_size: 13, color: if running { C.faint } else { C.green }, font_weight: "bold"))], key: "tool-run",
+            on_click: |e| ide.run_selected(),
+            style: Style(padding: [5, 12], border_radius: 6, background: if _hover(ide, "tool-run") and not running { "#0e2a22" } else { nil }, cursor: "pointer")),
+        Box([Text("■  Stop", style: Style(font_size: 13, color: if running { C.red } else { C.faint }, font_weight: "bold"))], key: "tool-stop",
+            on_click: |e| ed.stop_run(),
+            style: Style(padding: [5, 12], border_radius: 6, background: if _hover(ide, "tool-stop") and running { "#2d1414" } else { nil }, cursor: "pointer")),
+        Box([], style: Style(width: 1, height: 20, background: C.line2)),
+        tool("Test", "test", "test"), tool("Verify", "verify", "verify"), tool("Prove", "prove", "prove"), tool("Check", "check", "check"),
+        Box([], style: Style(width: 1, height: 20, background: C.line2)),
+        _btn(ide, "Native", |e| ide.run_current("native"), "tool-native", false, nil, native != nil),
+        _btn(ide, "Firmware ▾", |e| ide.pick_board("firmware"), "tool-firmware", false, nil, native != nil),
+        tool("Bundle", "bundle", "bundle"),
+        _btn(ide, "Diagram", |e| ide.command("side_machines"), "tool-diagram"),
+        Spacer(),
+        if running { Text(f"running · {kind_label(ide.run_kind)}", style: Style(font_size: 12, color: C.green)) } else { nil },
+    ], style: Style(height: TOOL_H, align: "center", gap: 4, padding: [0, 10], background: C.chrome))
+}
+
+# ---- the activity bar ----
+
+const ACTS = [["explorer", "Explorer  Ctrl+Shift+E"], ["search", "Search  Ctrl+Shift+F"], ["run", "Run  Ctrl+Shift+R"], ["machines", "State machines  Ctrl+Shift+M"]]
+
+fn activity_bar(ide) {
+    Canvas(|b| draw_activity(ide, b), key: "activity", on_mouse: |e| activity_mouse(ide, e),
+           style: Style(width: ACT_W, background: C.chrome))
+}
+
+fn draw_activity(ide, box) {
+    let ops = [rect_op(box.x, box.y, box.w, box.h, fill: C.chrome), rect_op(box.x + box.w - 1, box.y, 1, box.h, fill: C.line)]
+    let hov = ide.app != nil and ide.app.hover == "activity" and ide.app.hover_at != nil
+    let hy = if hov { ide.app.hover_at[1] } else { -1 }
+    for i, a in enumerate(ACTS) {
+        let y = box.y + 10 + i * 48
+        let on = ide.side_open and ide.side == a[0]
+        let over = hy >= y and hy < y + 44
+        if on { ops.push(rect_op(box.x, y + 6, 3, 32, radius: 2, fill: C.accent)) }
+        if over and not on { ops.push(rect_op(box.x + 7, y + 2, 36, 40, radius: 8, fill: C.hover)) }
+        let c = if on { C.text } else { if over { "#c5d0de" } else { C.dim } }
+        let x = box.x + 15
+        let iy = y + 11
+        if a[0] == "explorer" {
+            ops.push(rect_op(x + 5, iy, 14, 18, radius: 3, border_width: 2, border_color: c))
+            ops.push(rect_op(x, iy + 4, 14, 18, radius: 3, fill: C.chrome, border_width: 2, border_color: c))
+        } elif a[0] == "search" {
+            ops.push(rect_op(x + 1, iy + 1, 14, 14, radius: 7, border_width: 2, border_color: c))
+            ops.push(rect_op(x + 13, iy + 13, 7, 7, radius: 3, fill: c))
+        } elif a[0] == "run" {
+            ops.push(text_op(x, iy - 2, 24, 24, "▶", color: c, size: 18))
+        } else {
+            ops.push(rect_op(x, iy, 9, 8, radius: 2, border_width: 2, border_color: c))
+            ops.push(rect_op(x + 12, iy + 13, 9, 8, radius: 2, border_width: 2, border_color: c))
+            ops.push(rect_op(x + 4, iy + 8, 2, 9, fill: c))
+            ops.push(rect_op(x + 4, iy + 16, 8, 2, fill: c))
+        }
+    }
+    # the bottom group: Tulpa AI, the terminal, problems
+    let yb = box.y + box.h - 150
+    let rows = [["ai", "✦", if ide.ai.open { RAV } else { C.dim }], ["terminal", ">_", if ide.bottom_open and ide.bottom == "terminal" { C.text } else { C.dim }]]
+    for i, r in enumerate(rows) {
+        let y = yb + i * 48
+        let over = hy >= y and hy < y + 44
+        if over { ops.push(rect_op(box.x + 7, y + 2, 36, 40, radius: 8, fill: C.hover)) }
+        ops.push(text_op(box.x, y + 10, box.w, 24, r[1], color: r[2], size: if r[0] == "ai" { 18 } else { 14 }, family: if r[0] == "terminal" { MONO } else { nil }, weight: "bold", align: "center"))
+    }
+    let n = len(ide.problems())
+    let y = yb + 96
+    ops.push(rect_op(box.x + 16, y + 12, 18, 18, radius: 9, border_width: 2, border_color: if n > 0 { C.red } else { C.dim }))
+    ops.push(text_op(box.x + 16, y + 12, 18, 18, if n > 9 { "9+" } else { str(n) }, color: if n > 0 { C.red } else { C.dim }, size: 10, align: "center"))
+    ops
+}
+
+fn activity_mouse(ide, e) {
+    if e.type != "mousedown" { return }
+    let y = e.y - e.box[1]
+    let i = floor((y - 10) / 48)
+    if i >= 0 and i < len(ACTS) and y < 10 + len(ACTS) * 48 {
+        let s = ACTS[i][0]
+        if s == "machines" { ide.command("side_machines") } else { ide.set_side(s) }
+        return
+    }
+    let yb = e.box[3] - 150
+    if y >= yb and y < yb + 48 { ide.toggle_ai() }
+    elif y >= yb + 48 and y < yb + 96 { ide.toggle_bottom("terminal") }
+    elif y >= yb + 96 and y < yb + 144 { ide.toggle_bottom("problems") }
+}
+
+# ---- the status bar ----
+
+fn status_bar(ide) {
+    let ed = ide.ed
+    let b = ed.buf()
+    let running = ed.run_proc != nil
+    let state = if ed.message != "" { ed.message } else { if running { f"running {kind_label(ide.run_kind)}…" } else { "ready" } }
+    let err = ide.problems().len()
+    let pos = f"Ln {b.cur[0] + 1}, Col {b.cur[1] + 1}"
+    let ver = if ide.tulpa_version != "" { f"tulpa {ide.tulpa_version}" } else { "tulpa" }
+    Row([
+        Box([Text("◆  SephOS", style: Style(font_size: 12, color: "#05222a", font_weight: "bold"))],
+            style: Style(padding: [0, 14], align: "center", justify: "center", background: C.accent)),
+        Text(state, style: Style(font_size: 12, color: if ed.message_kind == "error" and ed.message != "" { C.red } else { if running { C.green } else { C.dim } }, shrink: 1)),
+        Box([Text(f"⊗ {err}", style: Style(font_size: 12, color: if err > 0 { C.red } else { C.dim }))], key: "st-problems",
+            on_click: |e| ide.show_dock("problems"), style: Style(padding: [0, 6], cursor: "pointer")),
+        Spacer(),
+        if ide.centre == "editor" { Text(pos, style: Style(font_size: 12, color: C.dim)) } else { nil },
+        if ide.centre == "editor" { Text("UTF-8", style: Style(font_size: 12, color: C.dim)) } else { nil },
+        if ide.centre == "editor" { Text(if b.lang == "tulpa" { "Tulpa" } else { b.lang }, style: Style(font_size: 12, color: C.accent)) } else { nil },
+        Text(ver, style: Style(font_size: 12, color: C.dim)),
+        Box([Text(if ide.ai.busy() { "✦ thinking" } else { if ide.ai.key != "" { "✦ AI ready" } else { "✦ AI off" } },
+                  style: Style(font_size: 12, color: if ide.ai.key != "" { RAV } else { C.faint }))], key: "st-ai",
+            on_click: |e| ide.toggle_ai(), style: Style(padding: [0, 8], cursor: "pointer")),
+    ], style: Style(height: STATUS_H, align: "stretch", gap: 14, padding: [0, 8, 0, 0], background: C.chrome))
+}
+
+# ---- the side bar ----
+
+fn _side_head(ide, title, extra) {
+    Row([_label(title, 11, C.dim), Spacer()] + extra,
+        style: Style(height: 34, padding: [0, 10, 0, 14], align: "center", gap: 4, background: C.panel))
+}
+
+fn side(ide) {
+    let ed = ide.ed
+    let body = nil
+    if ide.side == "explorer" {
+        let outline = outline_of(ed.buf().text())
+        body = Column([
+            _side_head(ide, "EXPLORER", [_btn(ide, "+", |e| ide.new_tulpa_file(), "ex-new"), _btn(ide, "⟳", |e| { ide.projects = []; ide.project = ide.project }, "ex-refresh")]),
+            Row([Text(ide.project.name.upper(), style: Style(font_size: 12, color: C.accent, font_weight: "bold"))],
+                style: Style(height: 26, padding: [0, 14], align: "center")),
+            Canvas(|b| draw_tree(ide, b), key: "explorer", style: Style(grow: 1),
+                   on_mouse: |e| { e["box"] = [e.box[0], e.box[1] - 24, e.box[2], e.box[3] + 24]; ed.explorer_mouse(e); if e.type == "mousedown" { ide.focus = "editor"; if ed.buf().path != nil { ide.centre = "editor"; ide.note_recent(ed.buf().path) }; ide.sync_centre() } },
+                   on_scroll: |e| ed.explorer_wheel(e)),
+            _hline(),
+            _side_head(ide, "OUTLINE", [Text(if len(outline) > 0 { str(len(outline)) } else { "" }, style: Style(font_size: 11, color: C.faint))]),
+            Canvas(|b| draw_outline(ide, outline, b), key: "outline", style: Style(height: 210),
+                   on_mouse: |e| outline_mouse(ide, outline, e)),
+        ], style: Style(grow: 1))
+    } elif ide.side == "search" {
+        let field = |f, which, ph| Canvas(|bx| field_ops(ed, f, bx, ide.focus == which), key: f"ide-field-{which}",
+                                       style: Style(height: 28),
+                                       on_mouse: |e| { if e.type == "mousedown" { ide.focus = which; f.cur = f.col_at(e.x - e.box[0] - 8, ed.cw); f.anchor = nil } })
+        let n = len(ide.search_results)
+        body = Column([
+            _side_head(ide, "SEARCH", [_btn(ide, "Aa", |e| { ide.search_case = not ide.search_case; ide.do_search() }, "s-case", ide.search_case)]),
+            Column([field(ide.search_q, "search", ""), field(ide.search_glob, "glob", ""),
+                    Text(if n > 0 { f"{n} result{if n == 1 { '' } else { 's' }} · Enter searches, Tab switches fields" } else { "Enter searches · Tab switches fields" }, style: Style(font_size: 11, color: C.faint))],
+                   style: Style(gap: 6, padding: [6, 12, 10, 12])),
+            Canvas(|b| draw_results(ide, b), key: "search-results", style: Style(grow: 1),
+                   on_mouse: |e| results_mouse(ide, e), on_scroll: |e| { ide.search_scroll = max(0.0, ide.search_scroll + e.dy) }),
+        ], style: Style(grow: 1))
+    } elif ide.side == "run" {
+        let running = ed.run_proc != nil
+        body = Column([
+            _side_head(ide, "RUN", [if running { _btn(ide, "■ Stop", |e| ed.stop_run(), "side-stop", false, C.red) } else { _btn(ide, "▶ Run", |e| ide.run_selected(), "side-run", false, C.green) }]),
+            Canvas(|b| draw_configs(ide, b), key: "configs", style: Style(grow: 1),
+                   on_mouse: |e| configs_mouse(ide, e), on_scroll: |e| { ide.side_scroll = max(0.0, ide.side_scroll + e.dy) }),
+        ], style: Style(grow: 1))
+    } else {
+        body = Column([
+            _side_head(ide, "STATE MACHINES", [_btn(ide, "⟳", |e| ide.show_machines(), "m-refresh")]),
+            Canvas(|b| draw_machine_list(ide, b), key: "machine-list", style: Style(grow: 1)),
+        ], style: Style(grow: 1))
+    }
+    Box([body], style: Style(width: ide.side_w, direction: "column", background: C.panel))
+}
+
+# the file tree, in the workbench's colours (rows and clicks are Tulpa Edit's)
+fn draw_tree(ide, box) {
+    let ed = ide.ed
+    ed.explorer_box = [box.x, box.y, box.w, box.h]
+    let rows = ed.explorer_rows()
+    let rh = 24.0
+    let ops = [rect_op(box.x, box.y, box.w, box.h, fill: C.panel)]
+    let active = ed.buf().path
+    let hov = ide.app != nil and ide.app.hover == "explorer" and ide.app.hover_at != nil
+    # Tulpa Edit's first row is the folder's name, shown above the tree here, so the tree starts one row up
+    box = {"x": box.x, "y": box.y - rh, "w": box.w, "h": box.h + rh}
+    let first = max(0, floor(ed.explorer_scroll / rh))
+    let vis = ceil(box.h / rh) + 1
+    for i in first..min(len(rows), first + vis) {
+        let r = rows[i]
+        let y = box.y + 4 + i * rh - ed.explorer_scroll
+        if r.get("root") == true { continue }
+        let x = box.x + 10 + r.depth * 14
+        if r.path == active { ops.push(rect_op(box.x + 4, y, box.w - 8, rh, radius: 5, fill: C.sel)) }
+        elif hov and ide.app.hover_at[1] >= y and ide.app.hover_at[1] < y + rh { ops.push(rect_op(box.x + 4, y, box.w - 8, rh, radius: 5, fill: C.hover)) }
+        if r.dir {
+            let open = ed.expanded.get(r.path, false)
+            ops.push(text_op(x, y, 14, rh, if open { "▾" } else { "▸" }, color: C.dim, size: 11))
+            ops.push(text_op(x + 14, y, box.w - x - 14, rh, r.name, color: C.text, size: 13))
+        } else {
+            let lang = ed.lang_of(r.path)
+            ops.push(rect_op(x + 4, y + rh / 2 - 3, 6, 6, radius: 3, fill: LANG_DOT.get(lang, C.dim)))
+            let dirty = ed.buffers.any(|b| b.path == r.path and b.dirty())
+            ops.push(text_op(x + 16, y, box.w - x - 16, rh, r.name + (if dirty { "  ●" } else { "" }),
+                             color: if r.path == active { C.text } else { "#b7c3d3" }, size: 13))
+        }
+    }
+    ops
+}
+
+const OUT_COLORS = {"const": "#fdba74", "fn": "#67e8f9", "struct": "#7dd3fc", "machine": "#c084fc", "state": "#a78bfa",
+                    "interface": "#86efac", "impl": "#86efac", "enum": "#fbbf24", "define_test!": "#f87171"}
+
+fn draw_outline(ide, items, box) {
+    let ops = [rect_op(box.x, box.y, box.w, box.h, fill: C.panel)]
+    if len(items) == 0 {
+        ops.push(text_op(box.x + 14, box.y + 6, box.w - 28, 20, "No symbols in this file", color: C.faint, size: 12))
+        return ops
+    }
+    let b = ide.ed.buf()
+    let cur = b.cur[0]
+    let curi = -1
+    for i, it in enumerate(items) { if it.line <= cur { curi = i } }
+    for i, it in enumerate(items) {
+        let y = box.y + 2 + i * 22
+        if y > box.y + box.h { break }
+        let x = box.x + 14 + it.depth * 16
+        if i == curi { ops.push(rect_op(box.x + 4, y, box.w - 8, 22, radius: 5, fill: C.raised)) }
+        let col = OUT_COLORS.get(it.kind, C.dim)
+        if it.kind == "state" {
+            ops.push(rect_op(x + 3, y + 8, 6, 6, radius: 3, fill: col))
+        } else {
+            ops.push(text_op(x, y, 14, 22, kind_letter(it.kind), color: col, size: 12, family: MONO, weight: "bold"))
+        }
+        ops.push(text_op(x + 18, y, box.w - x - 18, 22, it.name, color: if i == curi { C.text } else { "#b7c3d3" }, size: 13))
+    }
+    ops
+}
+
+fn outline_mouse(ide, items, e) {
+    if e.type != "mousedown" { return }
+    let i = floor((e.y - e.box[1] - 2) / 22)
+    if i < 0 or i >= len(items) { return }
+    let b = ide.ed.buf()
+    b.move_to([items[i].line, 0])
+    ide.ed.center_cursor()
+    ide.centre = "editor"
+    ide.focus = "editor"
+    ide.ed.focus = "editor"
+}
+
+# ---- the editor area: tabs and breadcrumbs ----
+
+fn centre_tabs(ide) {
+    let ed = ide.ed
+    let tabs = []
+    let wk = "tab-welcome"
+    if ide.centre == "welcome" or ed.buffers.all(|b| b.path == nil and b.text() == "") {
+        tabs.push(_tab(ide, "⌂  Welcome", ide.centre == "welcome", wk, |e| ide.show_welcome(), nil, C.accent))
+    }
+    for i, b in enumerate(ed.buffers) {
+        if b.path == nil and b.text() == "" and len(ed.buffers) == 1 and ide.centre == "welcome" { continue }
+        let idx = i
+        let active = ide.centre != "welcome" and ide.centre != "machines" and i == ed.active
+        let icon = if b.path != nil and b.path.ends_with(".vcd") { "∿  " } else { "" }
+        tabs.push(_tab(ide, icon + b.name, active, f"tab-{i}",
+                       |e| { ed.active = idx; ed.focus = "editor"; ed.update_title(); ide.centre = "editor"; ide.sync_centre() },
+                       |e| ed.close_tab(idx), LANG_DOT.get(b.lang, C.dim), b.dirty()))
+    }
+    if ide.machines != nil {
+        tabs.push(_tab(ide, f"◇  {if ide.machines.path != nil { basename(ide.machines.path) } else { 'Diagram' }}", ide.centre == "machines", "tab-machines",
+                       |e| { ide.centre = "machines" }, |e| { ide.machines = nil; if ide.centre == "machines" { ide.centre = "editor" } }, RAV))
+    }
+    Row([Row(tabs, style: Style(gap: 0, align: "stretch", shrink: 1)), Spacer()],
+        style: Style(height: TAB_H, background: C.chrome, align: "stretch"))
+}
+
+fn _tab(ide, label, active, key, on_click, on_close, dot, dirty = false) {
+    let hov = _hover(ide, key)
+    let ck = key + "-x"
+    let chov = _hover(ide, ck)
+    let row = Row([
+        if dot != nil and not label.starts_with("⌂") and not label.starts_with("◇") { Box([], style: Style(width: 7, height: 7, border_radius: 4, background: dot)) } else { nil },
+        Text(label, style: Style(font_size: 13, color: if active { C.text } else { if hov { "#c5d0de" } else { C.dim } })),
+        if on_close != nil {
+            Text(if dirty and not chov { "●" } else { "×" }, key: ck, on_click: on_close,
+                 style: Style(font_size: 13, padding: [0, 4], border_radius: 4, cursor: "pointer",
+                              color: if dirty { C.amber } else { if chov { C.text } else { if active or hov { C.dim } else { C.chrome } } },
+                              background: if chov { C.raised2 } else { nil }))
+        } else { nil },
+    ], style: Style(gap: 8, padding: [0, 14], align: "center", grow: 1))
+    Column([row, Box([], style: Style(height: 2, background: if active { C.accent } else { nil }))], key: key, on_click: on_click,
+           style: Style(background: if active { C.bg } else { if hov { C.panel } else { C.chrome } }, cursor: "pointer"))
+}
+
+fn breadcrumbs(ide) {
+    let ed = ide.ed
+    let b = ed.buf()
+    let parts = []
+    if b.path != nil {
+        let rel = if b.path.starts_with(ed.root + "/") { b.path[len(ed.root) + 1..len(b.path)] } else { pretty_path(b.path) }
+        parts = rel.split("/")
+    } else { parts = [b.name] }
+    let sym = nil
+    for it in outline_of(b.text()) { if it.line <= b.cur[0] and it.depth == 0 { sym = it } }
+    let items = []
+    for i, p in enumerate(parts) {
+        if i > 0 { items.push(Text("›", style: Style(font_size: 12, color: C.faint))) }
+        items.push(Text(p, style: Style(font_size: 12, color: if i == len(parts) - 1 and sym == nil { C.text } else { C.dim })))
+    }
+    if sym != nil {
+        items.push(Text("›", style: Style(font_size: 12, color: C.faint)))
+        items.push(Text(f"{sym.kind} {sym.name}", key: "crumb-sym", on_click: |e| ide.goto_symbol(),
+                        style: Style(font_size: 12, color: OUT_COLORS.get(sym.kind, C.text), cursor: "pointer")))
+    }
+    Row(items, style: Style(height: 26, gap: 6, padding: [0, 16], align: "center", background: C.bg))
+}
+
+# ---- the editor area ----
+
+fn centre(ide) {
+    let ed = ide.ed
+    if ide.centre == "welcome" { return welcome(ide) }
+    if ide.centre == "vcd" and ide.vcd != nil {
+        let v = ide.vcd
+        return Column([
+            Row([
+                Text(f"{len(v.data.signals)} signals · 0 – {v.data.end} × {v.data.timescale} · wheel zooms, click sets the cursor", style: Style(font_size: 12, color: C.dim)),
+                Spacer(),
+                _btn(ide, "+", |e| vcd_zoom(ide, 0.5), "vcd-in"), _btn(ide, "−", |e| vcd_zoom(ide, 2.0), "vcd-out"),
+                _btn(ide, "Fit", |e| { ide.vcd["t0"] = 0; ide.vcd["t1"] = ide.vcd.data.end }, "vcd-fit"),
+                _btn(ide, "Text", |e| { ide.centre = "editor" }, "vcd-text"),
+            ], style: Style(height: 36, gap: 4, padding: [0, 12], align: "center", background: C.panel)),
+            Canvas(|b| draw_vcd(ide, b), key: "vcd", style: Style(grow: 1),
+                   on_mouse: |e| vcd_mouse(ide, e), on_scroll: |e| vcd_scroll(ide, e)),
+        ], style: Style(grow: 1))
+    }
+    if ide.centre == "machines" and ide.machines != nil {
+        return Column([
+            Row([
+                Text(if ide.machines.path != nil { f"State machines in {basename(ide.machines.path)}" } else { "State machines" }, style: Style(font_size: 12, color: C.dim)),
+                Spacer(),
+                _btn(ide, "⟳ Refresh", |e| ide.show_machines(), "mach-refresh"),
+                _btn(ide, "Source", |e| { ide.centre = "editor"; ide.sync_centre() }, "mach-src"),
+            ], style: Style(height: 36, gap: 4, padding: [0, 12], align: "center", background: C.panel)),
+            Canvas(|b| draw_machines(ide, b), key: "machines", style: Style(grow: 1)),
+        ], style: Style(grow: 1))
+    }
+    Canvas(|b| draw_editor(ed, b), key: "text", style: Style(grow: 1),
+           on_mouse: |e| { ide.focus = "editor"; ed.editor_mouse(e) }, on_scroll: |e| ed.editor_scroll(e))
+}
+
+# ---- Welcome ----
+
+# Project cards in explicit rows, as many to a row as the centre's width takes (a wrapped Row
+# doesn't grow its height, so the second row would sit on the RECENT list).
+fn _centre_w(ide) {
+    let w = if ide.app != nil and ide.app.width != nil { float(ide.app.width) } else { 1200.0 }
+    w - 44.0 - (if ide.side_open { ide.side_w + 4.0 } else { 0.0 }) - (if ide.ai.open { ide.ai_w + 4.0 } else { 0.0 })
+}
+
+fn _card_rows(ide, cards) {
+    let w = if ide.app != nil and ide.app.width != nil { float(ide.app.width) } else { 1200.0 }
+    let used = 44.0 + (if ide.side_open { ide.side_w + 4.0 } else { 0.0 }) + (if ide.ai.open { ide.ai_w + 4.0 } else { 0.0 }) + 112.0
+    let per = max(1, min(3, int((min(w - used, 968.0) + 14.0) / 314.0)))
+    let rows = []
+    let i = 0
+    while i < len(cards) {
+        rows.push(Row(cards[i..min(i + per, len(cards))], style: Style(gap: 14)))
+        i += per
+    }
+    rows
+}
+
+fn welcome(ide) {
+    let ed = ide.ed
+    let projects = ide.projects
+    let cards = []
+    for p in projects[0..6] {
+        let dir = p.dir
+        let key = f"proj-{dir}"
+        let hov = _hover(ide, key)
+        cards.push(Column([
+            Row([Text(p.name, style: Style(font_size: 15, color: C.text, font_weight: "bold")), Spacer(),
+                 if p.configs > 0 { Text(f"{p.configs} run targets", style: Style(font_size: 11, color: C.accent)) } else { nil }],
+                style: Style(align: "center")),
+            Column(_clamp_lines(if p.description != "" { p.description } else { pretty_path(dir) }, 266, 12, 2).map(|l| Text(l, style: Style(font_size: 12, color: C.dim))), style: Style(gap: 3)),
+            Spacer(),
+            Text("Open  →", style: Style(font_size: 12, color: if hov { C.accent } else { C.dim })),
+        ], key: key, on_click: |e| ide.open_folder(dir),
+           style: Style(gap: 8, padding: [14, 16], width: 300, height: 128, shrink: 0, border_radius: 10, border_width: 1,
+                        border_color: if hov { C.accent } else { C.line2 }, background: if hov { C.raised2 } else { C.raised }, cursor: "pointer")))
+    }
+    # When the window is too short for the cards (or the Tulpa AI panel takes the room), projects
+    # show as one-line rows instead, and nothing is squeezed on top of anything else.
+    let wh = if ide.app != nil and ide.app.height != nil { float(ide.app.height) } else { 700.0 }
+    let avail = wh - 30.0 - 36.0 - 32.0 - 26.0 - (if ide.bottom_open { ide.bottom_h + 4.0 } else { 0.0 })
+    let rows = _card_rows(ide, cards)
+    let compact = len(cards) > 0 and 88.0 + 104.0 + 78.0 + 40.0 + float(len(rows)) * 142.0 + 200.0 > avail
+    let lines = []
+    for p in projects[0..6] {
+        let dir = p.dir
+        let key = f"projl-{dir}"
+        let hov = _hover(ide, key)
+        lines.push(Row([
+            Box([], style: Style(width: 7, height: 7, border_radius: 4, background: C.accent)),
+            Text(p.name, style: Style(font_size: 13, color: if hov { C.accent } else { C.text }, font_weight: "bold", shrink: 0)),
+            if _centre_w(ide) > 640.0 { Text(_clamp_lines(if p.description != "" { p.description } else { pretty_path(dir) }, _centre_w(ide) - 112.0 - 330.0, 12, 1)[0], style: Style(font_size: 12, color: C.dim)) } else { nil },
+            Spacer(),
+            if p.configs > 0 { Text(f"{p.configs} run targets", style: Style(font_size: 11, color: C.accent, shrink: 0)) } else { nil },
+        ], key: key, on_click: |e| ide.open_folder(dir),
+           style: Style(gap: 10, align: "center", height: 30, padding: [0, 10], border_radius: 6, shrink: 0,
+                        background: if hov { C.hover } else { nil }, cursor: "pointer")))
+    }
+    let short = compact and 88.0 + 104.0 + 78.0 + 40.0 + float(len(lines)) * 30.0 + 200.0 > avail
+    let recent = []
+    for f in ide.recent[0..(if short { 3 } else { 6 })] {
+        let path = f
+        let key = f"recent-{f}"
+        let hov = _hover(ide, key)
+        recent.push(Row([
+            Box([], style: Style(width: 6, height: 6, border_radius: 3, background: LANG_DOT.get(ed.lang_of(f), C.dim))),
+            Text(basename(f), style: Style(font_size: 13, color: if hov { C.accent } else { C.text })),
+            Text(pretty_path(dirname(f)), style: Style(font_size: 12, color: C.faint)),
+        ], key: key, on_click: |e| ide.open_at(path, nil, nil),
+           style: Style(gap: 10, align: "center", height: 26, padding: [0, 8], border_radius: 6, background: if hov { C.hover } else { nil }, cursor: "pointer")))
+    }
+    let shortcut = |k, what| Row([Text(k, style: Style(font_size: 12, color: C.accent, font_family: MONO, width: 130)), Text(what, style: Style(font_size: 12, color: C.dim))], style: Style(height: 22, align: "center"))
+    Box([Column([
+        Row([
+            Canvas(|b| draw_logo(ide, b), key: "logo", style: Style(width: 104, height: 104, shrink: 0)),
+            Column([
+                Text(".RAV IDE", style: Style(font_size: 34, color: C.text, font_weight: "bold")),
+                Column(_clamp_lines("Simulation suite and IDE for Tulpa: robot software with units, contracts and state machines.", min(_centre_w(ide), 1080.0) - 112.0 - 130.0, 14, 3).map(|l| Text(l, style: Style(font_size: 14, color: C.dim))), style: Style(gap: 2)),
+                Text(ui.fit_text(f"tulpa {if ide.tulpa_version != '' { ide.tulpa_version } else { '…' }}  ·  {pretty_path(ed.tulpa_exe())}  ·  SephOS", min(_centre_w(ide), 1080.0) - 112.0 - 130.0, 12, "normal", MONO), style: Style(font_size: 12, color: C.accent, font_family: MONO)),
+            ], style: Style(gap: 6, padding: [8, 0, 0, 18])),
+        ], style: Style(align: "start", shrink: 0)),
+        Row([
+            _primary(ide, "New Tulpa file", |e| ide.new_tulpa_file(), "w-new"),
+            _ghost(ide, "Open file or folder…", |e| { ide.centre = "editor"; ed.open_dialog() }, "w-open"),
+            _ghost(ide, "Open Documents", |e| ide.open_folder(ide.home_documents()), "w-docs"),
+            _ghost(ide, "✦ Ask Tulpa AI", |e| ide.ai_open(), "w-ai"),
+        ], style: Style(gap: 10, padding: [if short { 12 } else { 26 }, 0, 0, 0], shrink: 0)),
+        if len(cards) > 0 { _label("PROJECTS", 12, C.accent) } else { nil },
+        if len(cards) > 0 and not compact { Column(rows, style: Style(gap: 14, shrink: 0)) } else { nil },
+        if compact { Column(lines, style: Style(gap: 0, shrink: 0)) } else { nil },
+        Row([
+            Column([_label("RECENT", 12, C.accent)] + (if len(recent) > 0 { recent } else { [Text("Files you open show here.", style: Style(font_size: 12, color: C.faint))] }),
+                   style: Style(gap: 4, width: 460)),
+            Column([_label("START", 12, C.accent),
+                    shortcut("Ctrl+Shift+P", "Search or run any command"),
+                    shortcut("Ctrl+P", "Go to a file"),
+                    shortcut("F5", "Run the selected target"),
+                    shortcut("Ctrl+Alt+P", "Prove contracts"),
+                    shortcut("Ctrl+`", "Tulpa terminal"),
+                    shortcut("Ctrl+Alt+B", "Tulpa AI")], style: Style(gap: 4, shrink: 0)),
+        ], style: Style(gap: 48, padding: [10, 0, 0, 0], align: "start", shrink: 0)),
+    ], style: Style(gap: if short { 12 } else { 18 }, padding: if short { [24, 40] } else { [44, 56] }, max_width: 1080))], style: Style(grow: 1, background: C.bg, direction: "column"))
+}
+
+# text wrapped to `w`, at most `n` lines, the last cut with an ellipsis
+fn _clamp_lines(text, w, size, n) {
+    let lines = ui.wrap_text(text, w, size)
+    if len(lines) <= n { return lines }
+    let out = lines[0..n]
+    out[n - 1] = ui.fit_text(out[n - 1] + " " + lines[n], w, size)
+    out
+}
+
+# the raven mark: the 128 px logo when the window can show pictures, else a drawn emblem
+fn draw_logo(ide, b) {
+    if ide.logo_ready { return [image_op(b.x, b.y, b.w, b.h, "ravide-mark")] }
+    let cx = b.x + b.w / 2
+    let cy = b.y + b.h / 2
+    [rect_op(b.x, b.y, b.w, b.h, radius: 22, fill: "#0b1a22", border_width: 2, border_color: C.accent),
+     rect_op(cx - 26, cy - 26, 52, 52, radius: 26, border_width: 2, border_color: C.violet),
+     rect_op(cx - 8, cy - 8, 16, 16, radius: 8, fill: C.accent),
+     text_op(b.x, b.y + b.h - 30, b.w, 22, ".RAV", color: C.accent, size: 14, weight: "bold", align: "center")]
+}
+
+# ---- the bottom dock ----
+
+const DOCKS = [["output", "Console"], ["terminal", "Tulpa Terminal"], ["problems", "Problems"], ["proofs", "Proofs"]]
+
+fn bottom(ide) {
+    let ed = ide.ed
+    let np = len(ide.problems())
+    let pr = ide.proofs.filter(|o| o.status == "refuted").len()
+    let tabs = []
+    for d in DOCKS {
+        let id = d[0]
+        let key = f"dock-{id}"
+        let on = ide.bottom == id
+        let hov = _hover(ide, key)
+        let label = if id == "problems" and np > 0 { f"Problems  {np}" } else { if id == "proofs" and len(ide.proofs) > 0 { f"Proofs  {len(ide.proofs) - pr}/{len(ide.proofs)}" } else { d[1] } }
+        tabs.push(Column([
+            Row([Text(label, style: Style(font_size: 12, color: if on { C.text } else { if hov { "#c5d0de" } else { C.dim } }))], style: Style(padding: [0, 12], align: "center", grow: 1)),
+            Box([], style: Style(height: 2, background: if on { C.accent } else { nil })),
+        ], key: key, on_click: |e| ide.show_dock(id), style: Style(cursor: "pointer")))
+    }
+    let actions = []
+    if ide.bottom == "output" {
+        actions = [
+            Canvas(|bx| field_ops(ed, ide.con_filter, bx, ide.focus == "filter"), key: "con-filter", style: Style(width: 200, height: 24),
+                   on_mouse: |e| { if e.type == "mousedown" { ide.focus = "filter" } }),
+            if ed.run_proc != nil { _btn(ide, "■ Stop", |e| ed.stop_run(), "con-stop", false, C.red) } else { _btn(ide, "Run again", |e| ide.run_selected(), "con-again") },
+            _btn(ide, "Clear", |e| { ed.panel_lines = [] }, "con-clear"),
+        ]
+    } elif ide.bottom == "terminal" {
+        actions = [Text("Ctrl+Enter sends the selection", style: Style(font_size: 11, color: C.faint)), _btn(ide, "Clear", |e| { ide.term_lines = [] }, "term-clear")]
+    } elif ide.bottom == "proofs" {
+        actions = [_btn(ide, "Prove again", |e| ide.run_current("prove"), "proofs-again")]
+    }
+    let head = Row(tabs + [Spacer()] + actions + [_btn(ide, "⌄", |e| { ide.bottom_open = false }, "dock-close")],
+                   style: Style(height: 34, gap: 4, padding: [0, 8, 0, 4], align: "stretch", background: C.panel))
+    let h = ide.bottom_h
+    let body = nil
+    if ide.bottom == "output" {
+        body = Canvas(|b| draw_console(ide, b), key: "panel", style: Style(height: h - 34),
+                      on_mouse: |e| { ed.panel_mouse(e); ide.sync_centre() }, on_scroll: |e| ed.panel_wheel(e))
+    } elif ide.bottom == "problems" {
+        body = Canvas(|b| draw_problems(ide, b), key: "problems", style: Style(height: h - 34),
+                      on_mouse: |e| problems_mouse(ide, e), on_scroll: |e| { ide.problems_scroll = max(0.0, ide.problems_scroll + e.dy) })
+    } elif ide.bottom == "proofs" {
+        body = Canvas(|b| draw_proofs(ide, b), key: "proofs", style: Style(height: h - 34),
+                      on_mouse: |e| proofs_mouse(ide, e), on_scroll: |e| { ide.proofs_scroll = max(0.0, ide.proofs_scroll + e.dy) })
+    } else {
+        body = Column([
+            Canvas(|b| draw_terminal(ide, b), key: "terminal", style: Style(height: h - 34 - 30),
+                   on_mouse: |e| { if e.type == "mousedown" { ide.focus = "terminal" } },
+                   on_scroll: |e| { ide.term_scroll = max(0.0, ide.term_scroll + e.dy / 18.0) }),
+            Canvas(|bx| field_ops(ed, ide.term_in, bx, ide.focus == "terminal"), key: "term-in", style: Style(height: 30),
+                   on_mouse: |e| { if e.type == "mousedown" { ide.focus = "terminal" } }),
+        ])
+    }
+    Column([head, body], style: Style(background: C.panel))
+}
+
+# the console: run output with the filter applied, colour-coded
+fn draw_console(ide, box) {
+    let ed = ide.ed
+    let q = ide.con_filter.text.lower()
+    if q == "" { return draw_panel(ed, box) }
+    ed.panel_box = [box.x, box.y, box.w, box.h]
+    let lh = 18.0
+    let ops = [rect_op(box.x, box.y, box.w, box.h, fill: "#080b10")]
+    let lines = ed.panel_lines.filter(|l| l.lower().contains(q))
+    let vis = floor((box.h - 8) / lh)
+    let first = max(0, len(lines) - vis)
+    for k in 0..vis {
+        let i = first + k
+        if i >= len(lines) { break }
+        ops.push(text_op(box.x + 10, box.y + 4 + k * lh, box.w - 20, lh, lines[i], color: C.text, size: 12, family: MONO))
+    }
+    ops.push(text_op(box.x + box.w - 180, box.y + 4, 170, lh, f"{len(lines)} matching lines", color: C.faint, size: 11, align: "right"))
+    ops
+}
+
+const PROOF_COLORS = {"proved": "#34d399", "refuted": "#f87171", "unproved": "#fbbf24", "skipped": "#8592a6"}
+
+fn draw_proofs(ide, box) {
+    let ops = [rect_op(box.x, box.y, box.w, box.h, fill: "#080b10")]
+    if len(ide.proofs) == 0 {
+        ops.push(text_op(box.x + 14, box.y + 10, box.w - 28, 20, "Run > Prove Contracts (Ctrl+Alt+P) lists every obligation here: proved, refuted with a counterexample, or unproved.", color: C.faint, size: 12))
+        return ops
+    }
+    let rh = 24.0
+    let first = floor(ide.proofs_scroll / rh)
+    for k in 0..ceil(box.h / rh) {
+        let i = first + k
+        if i >= len(ide.proofs) { break }
+        let o = ide.proofs[i]
+        let y = box.y + 4 + k * rh
+        let c = PROOF_COLORS.get(o.status, C.dim)
+        ops.push(rect_op(box.x + 12, y + 8, 8, 8, radius: 4, fill: c))
+        ops.push(text_op(box.x + 28, y, 80, rh, o.status, color: c, size: 12))
+        ops.push(text_op(box.x + 108, y, 90, rh, o.kind, color: C.dim, size: 12, family: MONO))
+        ops.push(text_op(box.x + 200, y, box.w * 0.45, rh, o.text, color: C.text, size: 12, family: MONO))
+        ops.push(text_op(box.x + 200 + box.w * 0.45, y, box.w * 0.55 - 220, rh,
+                         f"{o.context}  {o.detail}  {basename(o.file)}:{max(1, o.line)}", color: C.faint, size: 12))
+    }
+    ops
+}
+
+fn proofs_mouse(ide, e) {
+    if e.type != "mousedown" { return }
+    let i = floor(ide.proofs_scroll / 24.0) + floor((e.y - e.box[1] - 4) / 24.0)
+    if i < 0 or i >= len(ide.proofs) { return }
+    let o = ide.proofs[i]
+    ide.open_at(o.file, max(1, o.line), 1)
+}
+
+# ---- Tulpa AI ----
+
+fn ai_panel(ide) {
+    let ai = ide.ai
+    let ed = ide.ed
+    let head = Row([
+        Text("✦", style: Style(font_size: 15, color: RAV)),
+        Text("Tulpa AI", style: Style(font_size: 13, color: C.text, font_weight: "bold")),
+        Box([Text(ai.model, style: Style(font_size: 11, color: RAV))], key: "ai-model", on_click: |e| ide.pick_model(),
+            style: Style(padding: [2, 8], border_radius: 10, background: C.violet_bg, cursor: "pointer")),
+        Spacer(),
+        _btn(ide, "+", |e| ai.new_chat(), "ai-new"),
+        _btn(ide, "⚙", |e| { if ai.settings_open { ai.settings_open = false } else { ai.open_settings(); ide.focus = "ai"; ide.focus_ai_field = "key" } }, "ai-gear", ai.settings_open),
+        _btn(ide, "×", |e| ide.toggle_ai(), "ai-close"),
+    ], style: Style(height: 40, gap: 6, padding: [0, 6, 0, 14], align: "center", background: C.panel))
+    if ai.settings_open { return Column([head, _hline(), ai_settings(ide)], style: Style(width: ide.ai_w, background: C.panel)) }
+    let b = ed.buf()
+    let has_sel = b.has_sel()
+    let chip = |label, on, key, f| Box([Text((if on { "✓ " } else { "" }) + label, style: Style(font_size: 11, color: if on { C.text } else { C.dim }))], key: key, on_click: f,
+                                       style: Style(padding: [3, 9], border_radius: 10, border_width: 1, border_color: if on { RAV } else { C.line2 },
+                                                    background: if on { C.violet_bg } else { nil }, cursor: "pointer"))
+    let busy = ai.busy()
+    Column([
+        head,
+        _hline(),
+        Canvas(|bx| draw_chat(ide, bx), key: "ai-chat", style: Style(grow: 1),
+               on_mouse: |e| chat_mouse(ide, e), on_scroll: |e| { ai.scroll = max(0.0, min(ai.scroll, 1000000.0) + e.dy) }),
+        Column([
+            Row([
+                Text("Attach", style: Style(font_size: 11, color: C.faint)),
+                chip(if b.path != nil { basename(b.path) } else { "this file" }, ai.attach_file, "ai-file", |e| { ai.attach_file = not ai.attach_file; ai.save() }),
+                chip("selection", ai.attach_sel and has_sel, "ai-sel", |e| { ai.attach_sel = not ai.attach_sel }),
+            ], style: Style(gap: 6, align: "center")),
+            Row([
+                Canvas(|bx| field_ops(ed, ai.input, bx, ide.focus == "ai"), key: "ai-input", style: Style(grow: 1, height: 34),
+                       on_mouse: |e| { if e.type == "mousedown" { ide.focus = "ai"; ai.input.cur = ai.input.col_at(e.x - e.box[0] - 8, ed.cw); ai.input.anchor = nil } }),
+                Box([Text(if busy { "■" } else { "➤" }, style: Style(font_size: 14, color: "#ffffff"))], key: "ai-send",
+                    on_click: |e| { if busy { ai.stop() } else { ide.ai_send() } },
+                    style: Style(width: 34, height: 34, align: "center", justify: "center", border_radius: 8,
+                                 background: if busy { C.red } else { if _hover(ide, "ai-send") { "#b9a2ff" } else { RAV } }, cursor: "pointer")),
+            ], style: Style(gap: 6, align: "center")),
+            Text(if ai.status != "" { ai.status } else { if ai.key == "" { "Add your API key with the gear to start." } else { "Enter sends · Esc stops · Ctrl+Shift+L asks about the selection" } },
+                 style: Style(font_size: 11, color: if busy { RAV } else { C.faint })),
+        ], style: Style(gap: 8, padding: [10, 12, 12, 12], background: C.panel)),
+    ], style: Style(width: ide.ai_w, background: C.bg))
+}
+
+fn ai_settings(ide) {
+    let ai = ide.ai
+    let ed = ide.ed
+    let has = ai.key != ""
+    Column([
+        _label("API KEY", 11, C.dim),
+        Canvas(|bx| key_field_ops(ide, bx), key: "ai-key", style: Style(height: 32),
+               on_mouse: |e| { if e.type == "mousedown" { ide.focus = "ai"; ide.focus_ai_field = "key" } }),
+        Text(if has { "A key is saved. Type a new one to replace it." } else { "Paste your Tulpa AI key (it starts with tlp_)." }, style: Style(font_size: 11, color: C.faint)),
+        _label("ENDPOINT", 11, C.dim),
+        Canvas(|bx| field_ops(ed, ai.endpoint_field, bx, ide.focus == "ai" and ide.focus_ai_field == "endpoint"), key: "ai-endpoint", style: Style(height: 32),
+               on_mouse: |e| { if e.type == "mousedown" { ide.focus = "ai"; ide.focus_ai_field = "endpoint" } }),
+        Row([
+            _primary(ide, "Save", |e| { ai.save_settings(); ai.refresh_models(ed.tulpa_exe(), ide.ai_worker()) }, "ai-save"),
+            if has { _ghost(ide, "Remove key", |e| ai.forget_key(), "ai-forget") } else { nil },
+        ], style: Style(gap: 8, padding: [6, 0, 0, 0])),
+        _hline(),
+        Text("What is sent: your messages and, only when you attach them, the open file or the selection. The key is kept in ~/.config/ravide/tulpa-ai.json, readable by you only, and goes only to this endpoint, over HTTPS.",
+             style: Style(font_size: 12, color: C.dim, line_height: 1.5)),
+    ], style: Style(gap: 8, padding: [14, 14], grow: 1))
+}
+
+# the key field shows dots, never the key
+fn key_field_ops(ide, b) {
+    let f = ide.ai.key_field
+    let on = ide.focus == "ai" and ide.focus_ai_field == "key"
+    let shown = if f.text == "" { if ide.ai.key != "" { "saved key: tlp_…" } else { "tlp_…" } } else { "•" * len(f.text) }
+    [rect_op(b.x, b.y, b.w, b.h, radius: 6, fill: C.raised, border_width: 1, border_color: if on { RAV } else { C.line2 }),
+     text_op(b.x + 10, b.y, b.w - 20, b.h, shown, color: if f.text == "" { C.faint } else { C.text }, size: 13, family: MONO)] +
+    (if on { [rect_op(b.x + 10 + min(len(f.text), 60) * 7.8, b.y + 8, 2, b.h - 16, fill: RAV)] } else { [] })
+}
+
+# the transcript: bubbles, wrapped text, code blocks with Copy and Insert
+fn draw_chat(ide, box) {
+    let ai = ide.ai
+    let ops = [rect_op(box.x, box.y, box.w, box.h, fill: C.bg)]
+    ide.chat_links = []
+    if len(ai.items) == 0 {
+        let y = box.y + 40
+        ops.push(text_op(box.x, y, box.w, 30, "✦", color: RAV, size: 26, align: "center"))
+        let ty = y + 40
+        for l in ui.wrap_text("Ask about Tulpa, your robot, or this file.", box.w - 40, 14) {
+            ops.push(text_op(box.x + 20, ty, box.w - 40, 22, l, color: C.text, size: 14, align: "center"))
+            ty += 22
+        }
+        ty += 12
+        let tips = ["“Why does my balance controller drift?”", "“Write a PID loop with units for this motor”", "“Add a contract so speed stays in range”"]
+        for t in tips {
+            for l in ui.wrap_text(t, box.w - 40, 12) {
+                ops.push(text_op(box.x + 20, ty, box.w - 40, 20, l, color: C.dim, size: 12, align: "center"))
+                ty += 20
+            }
+            ty += 4
+        }
+        return ops
+    }
+    # lay the transcript out from the top, then show the end (or where it was scrolled)
+    let lines = []
+    let w = box.w - 44
+    for idx, it in enumerate(ai.items) {
+        let user = it.role == "user"
+        let color = if it.role == "error" { C.red } else { if user { C.text } else { "#d3dbe6" } }
+        lines.push({"kind": "who", "text": if user { "You" } else { if it.role == "error" { "Tulpa AI · error" } else { "Tulpa AI" } }, "user": user, "chip": it.get("chip", "")})
+        if it.get("pending") == true and it.text == "" {
+            lines.push({"kind": "text", "text": "thinking…", "color": RAV, "user": user})
+        } else {
+            let in_code = false
+            let code_i = 0
+            for raw in it.text.split("\n") {
+                if raw.strip().starts_with("```") {
+                    if not in_code {
+                        lines.push({"kind": "codehead", "lang": raw.strip()[3..len(raw.strip())].strip(), "item": idx, "block": code_i, "user": user})
+                    } else {
+                        code_i += 1
+                        lines.push({"kind": "codeend", "user": user})
+                    }
+                    in_code = not in_code
+                    continue
+                }
+                if in_code { lines.push({"kind": "code", "text": raw, "user": user}); continue }
+                for l in ui.wrap_text(raw, w, 13) { lines.push({"kind": "text", "text": l, "color": color, "user": user}) }
+                if raw == "" { lines.push({"kind": "gap", "user": user}) }
+            }
+        }
+        lines.push({"kind": "gap", "user": user})
+    }
+    let hs = {"who": 24.0, "text": 19.0, "code": 18.0, "codehead": 26.0, "codeend": 8.0, "gap": 10.0}
+    let total = 0.0
+    for l in lines { total += hs.get(l.kind, 18.0) }
+    let maxs = max(0.0, total - box.h + 20)
+    if ai.scroll > maxs { ai.scroll = maxs }
+    let y = box.y + 12 - ai.scroll
+    for l in lines {
+        let h = hs.get(l.kind, 18.0)
+        if y + h >= box.y and y <= box.y + box.h {
+            let x = box.x + 16
+            if l.kind == "who" {
+                ops.push(rect_op(x, y + 6, 8, 8, radius: 4, fill: if l.user { C.accent } else { RAV }))
+                ops.push(text_op(x + 14, y, 200, h, l.text, color: if l.user { C.accent_soft } else { RAV }, size: 12, weight: "bold"))
+                if l.chip != "" { ops.push(text_op(x + 120, y, box.w - 150, h, l.chip, color: C.faint, size: 11, align: "right")) }
+            } elif l.kind == "text" {
+                ops.push(text_op(x + 14, y, w, h, l.text, color: l.get("color", C.text), size: 13))
+            } elif l.kind == "codehead" {
+                ops.push(rect_op(x + 10, y + 2, w + 6, h - 2, radius: 6, fill: C.raised2))
+                ops.push(text_op(x + 20, y + 2, 120, h - 2, if l.lang != "" { l.lang } else { "code" }, color: C.dim, size: 11, family: MONO))
+                ops.push(text_op(x + w - 118, y + 2, 50, h - 2, "Copy", color: C.accent, size: 11))
+                ops.push(text_op(x + w - 62, y + 2, 60, h - 2, "Insert", color: C.accent, size: 11))
+                ide.chat_links.push({"y": y, "h": h, "x0": x + w - 122, "x1": x + w - 72, "what": "copy", "item": l.item, "block": l.block})
+                ide.chat_links.push({"y": y, "h": h, "x0": x + w - 66, "x1": x + w + 6, "what": "insert", "item": l.item, "block": l.block})
+            } elif l.kind == "code" {
+                ops.push(rect_op(x + 10, y, w + 6, h, fill: "#0c1118"))
+                ops.push(text_op(x + 20, y, w - 10, h, ui.fit_text(l.text, w - 14, 12, "normal", MONO), color: "#c7d2fe", size: 12, family: MONO))
+            } elif l.kind == "codeend" {
+                ops.push(rect_op(x + 10, y, w + 6, 6, radius: 6, fill: "#0c1118"))
+            }
+        }
+        y += h
+    }
+    ops
+}
+
+fn chat_mouse(ide, e) {
+    if e.type != "mousedown" { return }
+    for link in ide.chat_links {
+        if e.y >= link.y and e.y < link.y + link.h and e.x >= link.x0 and e.x < link.x1 {
+            let it = ide.ai.items[link.item]
+            let blocks = code_blocks(it.text)
+            if link.block >= len(blocks) { return }
+            let code = blocks[link.block].code
+            if link.what == "copy" {
+                try { ide.app.set_clipboard(code) } catch err { }
+                ide.ed.say("Copied the code")
+            } else {
+                ide.insert_code(code)
+            }
+            return
+        }
+    }
+    ide.focus = "ai"
+}
+
+# ---- what floats over the workbench: menus and dialogs ----
+
+fn overlay(ide) {
+    if ide.menu != "" { return menu_overlay(ide) }
+    if ide.modal != "" { return modal_overlay(ide) }
+    nil
+}
+
+fn menu_overlay(ide) {
+    let items = menu_items(ide, ide.menu)
+    # the menu opens under its title: 34 px for the mark, then each title's width
+    let x = 38.0
+    for m in MENUS {
+        if m == ide.menu { break }
+        x += ui.text_width(m, 13) + 20 + 2
+    }
+    let rows = []
+    for c in items {
+        if c.id == "sep" { rows.push(Box([], style: Style(height: 1, background: C.line2, margin: [4, 8]))); continue }
+        let run = c.run
+        let note = c.note
+        let key = f"mi-{c.id}"
+        let hov = _hover(ide, key)
+        let off = note != nil or run == nil
+        rows.push(Row([
+            Text(c.label, style: Style(font_size: 13, color: if off { C.faint } else { if hov { C.text } else { "#c8d2df" } }, grow: 1)),
+            Text(c.keys, style: Style(font_size: 11, color: if hov and not off { C.accent_soft } else { C.faint }, font_family: MONO)),
+        ], key: key, on_click: |e| { ide.menu = ""; if note != nil { ide.ed.say(note, "error") } else { if run != nil { run() } } },
+           style: Style(height: 28, gap: 24, padding: [0, 12], align: "center", border_radius: 6,
+                        background: if hov and not off { C.sel } else { nil }, cursor: if off { nil } else { "pointer" })))
+    }
+    Box([
+        Column(rows, style: Style(width: 330, padding: [6, 6], border_radius: 10, border_width: 1, border_color: C.line2, background: C.raised)),
+    ], key: "menu-backdrop", on_click: |e| { ide.menu = "" },
+       style: Style(grid_row: 1, grid_column: 1, padding: [MENU_H - 2, 0, 0, x], align: "start", direction: "column"))
+}
+
+fn modal_overlay(ide) {
+    let body = nil
+    if ide.modal == "about" {
+        body = Column([
+            Row([Canvas(|b| draw_logo(ide, b), key: "about-logo", style: Style(width: 72, height: 72)),
+                 Column([Text(".RAV IDE for SephOS", style: Style(font_size: 20, color: C.text, font_weight: "bold")),
+                         Text("version 0.2 · written in Tulpa on tulpa-ui", style: Style(font_size: 12, color: C.dim)),
+                         Text(f"tulpa {ide.tulpa_version}", style: Style(font_size: 12, color: C.accent, font_family: MONO))], style: Style(gap: 4, padding: [6, 0, 0, 14]))]),
+            Text("HermiTech Holdings. The editor core is Tulpa Edit's. Business Source License 1.1.", style: Style(font_size: 12, color: C.dim)),
+        ], style: Style(gap: 14))
+    } else {
+        let rows = []
+        for c in [["Ctrl+Shift+P", "Command palette"], ["Ctrl+P", "Go to file"], ["Ctrl+Shift+O", "Go to symbol"], ["Ctrl+Shift+F", "Find in files"],
+                  ["F5 / Shift+F5", "Run / stop the run target"], ["Ctrl+F5", "Run this file"], ["Ctrl+Shift+T", "Run tests"], ["F7", "Check"],
+                  ["Ctrl+Alt+P", "Prove contracts"], ["Ctrl+Shift+F5", "Run natively"], ["Ctrl+B / Ctrl+J", "Side bar / bottom panel"],
+                  ["Ctrl+`", "Tulpa terminal"], ["Ctrl+Alt+B", "Tulpa AI"], ["Ctrl+Shift+L", "Ask Tulpa AI about the selection"]] {
+            rows.push(Row([Text(c[0], style: Style(font_size: 12, color: C.accent, font_family: MONO, width: 150)), Text(c[1], style: Style(font_size: 13, color: C.text))], style: Style(height: 24, align: "center")))
+        }
+        body = Column([Text("Keyboard shortcuts", style: Style(font_size: 18, color: C.text, font_weight: "bold"))] + rows, style: Style(gap: 2))
+    }
+    Box([
+        Column([body, Row([Spacer(), _ghost(ide, "Close", |e| { ide.modal = "" }, "modal-close")])],
+               key: "modal-card", on_click: |e| { },
+               style: Style(gap: 16, width: 520, padding: [24, 26], border_radius: 14, border_width: 1, border_color: C.line2, background: C.raised)),
+    ], key: "modal-backdrop", on_click: |e| { ide.modal = "" },
+       style: Style(grid_row: 1, grid_column: 1, align: "center", justify: "center", background: "#00000099"))
+}
+
+# ---- drawings kept from the first version: search results, run targets, waveforms, diagrams, problems, terminal ----
+
+
+fn draw_results(ide, box) {
+    let ops = [rect_op(box.x, box.y, box.w, box.h, fill: T.panel)]
+    let rows = result_rows(ide)
+    let first = max(0, floor(ide.search_scroll / ROW_H))
+    for k in 0..(ceil(box.h / ROW_H) + 1) {
+        let i = first + k
+        if i >= len(rows) { break }
+        let r = rows[i]
+        let y = box.y + i * ROW_H - ide.search_scroll
+        if r.kind == "file" {
+            ops.push(text_op(box.x + 10, y, box.w - 20, ROW_H, basename(r.path), color: T.text, size: 12, weight: "bold"))
+            ops.push(text_op(box.x + 10, y, box.w - 20, ROW_H, f"{r.count}", color: T.dim, size: 11, align: "right"))
+        } else {
+            ops.push(text_op(box.x + 22, y, 40, ROW_H, str(r.hit.line), color: T.dim, size: 11, family: MONO))
+            ops.push(text_op(box.x + 56, y, box.w - 64, ROW_H, r.hit.text, color: "#aebccc", size: 12, family: MONO))
+        }
+    }
+    if len(ide.search_results) == 0 and ide.search_q.text != "" {
+        ops.push(text_op(box.x + 12, box.y + 8, box.w - 24, ROW_H, "No results", color: T.dim, size: 12))
+    }
+    ops
+}
+
+# Results grouped by file: a heading row per file, then its lines.
+
+fn result_rows(ide) {
+    let rows = []
+    let last = nil
+    for h in ide.search_results {
+        if h.path != last {
+            let n = ide.search_results.filter(|x| x.path == h.path).len()
+            rows.push({"kind": "file", "path": h.path, "count": n})
+            last = h.path
+        }
+        rows.push({"kind": "hit", "hit": h})
+    }
+    rows
+}
+
+
+fn results_mouse(ide, e) {
+    if e.type != "mousedown" { return }
+    let rows = result_rows(ide)
+    let i = floor((e.y - e.box[1] + ide.search_scroll) / ROW_H)
+    if i >= 0 and i < len(rows) and rows[i].kind == "hit" {
+        let h = rows[i].hit
+        ide.open_at(h.path, h.line, h.col)
+    }
+}
+
+
+fn draw_configs(ide, box) {
+    let ops = [rect_op(box.x, box.y, box.w, box.h, fill: T.panel)]
+    let cs = ide.configs()
+    let y = box.y + 6 - ide.side_scroll
+    let proj = ide.project
+    if len(proj.configs) > 0 {
+        ops.push(text_op(box.x + 12, y, box.w - 24, ROW_H, proj.name.upper(), color: RAV, size: 11, weight: "bold"))
+        y += ROW_H
+    }
+    for i, c in enumerate(cs) {
+        if i == len(proj.configs) {
+            ops.push(text_op(box.x + 12, y + 6, box.w - 24, ROW_H, "THIS FILE", color: T.dim, size: 11, weight: "bold"))
+            y += ROW_H + 6
+        }
+        let sel = i == ide.run_sel
+        if sel { ops.push(rect_op(box.x + 4, y, box.w - 8, 40, radius: 5, fill: "#2a1f45")) }
+        ops.push(text_op(box.x + 14, y + 2, box.w - 28, 20, c.name, color: if sel { T.text } else { "#aebccc" }, size: 13))
+        ops.push(text_op(box.x + 14, y + 20, box.w - 28, 18, f"{kind_label(c.kind)} · {basename(c.file)}", color: T.dim, size: 11))
+        y += 44
+    }
+    if len(cs) == 0 {
+        ops.push(text_op(box.x + 12, box.y + 10, box.w - 24, 60, "Open a Tulpa file, or a folder with a ravide.json, to see what can run.", color: T.dim, size: 12))
+    }
+    ops
+}
+
+
+fn configs_mouse(ide, e) {
+    if e.type != "mousedown" and e.type != "dblclick" { return }
+    let cs = ide.configs()
+    let y = e.y - e.box[1] - 6 + ide.side_scroll
+    let top = if len(ide.project.configs) > 0 { ROW_H } else { 0.0 }
+    for i, c in enumerate(cs) {
+        if i == len(ide.project.configs) { top += ROW_H + 6 }
+        if y >= top and y < top + 44 {
+            if ide.run_sel == i and e.get("clicks", 1) >= 2 { ide.run_config(c) }
+            ide.run_sel = i
+            return
+        }
+        top += 44
+    }
+}
+
+
+fn draw_machine_list(ide, box) {
+    let ops = [rect_op(box.x, box.y, box.w, box.h, fill: T.panel)]
+    let m = ide.machines
+    if m == nil { return ops }
+    let y = box.y + 8
+    if m.path != nil { ops.push(text_op(box.x + 12, y, box.w - 24, ROW_H, basename(m.path), color: T.dim, size: 12)); y += ROW_H }
+    for mc in m.list {
+        ops.push(text_op(box.x + 12, y, box.w - 24, ROW_H, f"machine {mc.name}", color: T.text, size: 13, family: MONO))
+        ops.push(text_op(box.x + 24, y + ROW_H, box.w - 36, ROW_H, f"{len(mc.states)} states · {len(mc.edges)} transitions", color: T.dim, size: 11))
+        y += ROW_H * 2 + 4
+    }
+    ops
+}
+
+# ---- the centre ----
+
+
+fn vcd_x(v, t, x0, w) { x0 + (t - v.t0) * w / max(1, v.t1 - v.t0) }
+
+
+fn draw_vcd(ide, box) {
+    let v = ide.vcd
+    let d = v.data
+    let ops = [rect_op(box.x, box.y, box.w, box.h, fill: T.bg)]
+    let x0 = box.x + NAME_W
+    let w = box.w - NAME_W - 12
+    # the time axis
+    ops.push(rect_op(box.x, box.y, box.w, 24, fill: T.panel))
+    for k in 0..=8 {
+        let t = v.t0 + (v.t1 - v.t0) * k / 8
+        let x = vcd_x(v, t, x0, w)
+        ops.push(rect_op(x, box.y + 16, 1, 8, fill: T.dim))
+        ops.push(text_op(x + 3, box.y + 2, 90, 16, str(t), color: T.dim, size: 10, family: MONO))
+    }
+    let y = box.y + 30
+    for i in v.top..len(d.signals) {
+        if y + LANE_H > box.y + box.h { break }
+        let s = d.signals[i]
+        let ch = d.changes[s.id]
+        ops.push(rect_op(box.x, y + LANE_H - 1, box.w, 1, fill: T.guide))
+        let shown = if v.cursor != nil { " = " + show_value(value_at(ch, v.cursor), s.width) } else { "" }
+        ops.push(text_op(box.x + 10, y, NAME_W - 14, LANE_H, s.name + shown, color: "#aebccc", size: 12, family: MONO))
+        let hi = y + 6
+        let lo = y + LANE_H - 7
+        # the value at the left edge, then every change in view
+        let cur = value_at(ch, v.t0)
+        let cx = x0
+        let marks = []
+        for c in ch {
+            if c[0] <= v.t0 { continue }
+            if c[0] > v.t1 { break }
+            marks.push(c)
+        }
+        marks.push([v.t1, nil])
+        for m in marks {
+            let nx = min(vcd_x(v, m[0], x0, w), x0 + w)
+            if s.width <= 1 {
+                let yy = if cur == "1" { hi } else { lo }
+                let color = if cur == "1" or cur == "0" { T.ok } else { T.error }
+                if cur == "x" or cur == "z" {
+                    ops.push(rect_op(cx, hi, max(1.0, nx - cx), lo - hi, fill: "#3a1a1a"))
+                } else {
+                    if cur == "1" { ops.push(rect_op(cx, hi, max(1.0, nx - cx), lo - hi, fill: "#0e4a57")) }
+                    ops.push(rect_op(cx, yy, max(1.0, nx - cx), 2, fill: C.accent))
+                }
+                if m[1] != nil and m[1] != cur { ops.push(rect_op(nx, hi, 2, lo - hi + 2, fill: C.accent)) }
+            } else {
+                ops.push(rect_op(cx + 1, hi, max(1.0, nx - cx - 2), lo - hi, radius: 6, border_width: 1, border_color: C.green,
+                                 fill: if cur.contains("x") { "#3a1a1a" } else { "#0d2620" }))
+                if nx - cx > 30 { ops.push(text_op(cx + 6, hi, nx - cx - 10, lo - hi, show_value(cur, s.width), color: T.text, size: 11, family: MONO)) }
+            }
+            if m[1] != nil { cur = m[1] }
+            cx = nx
+        }
+        y += LANE_H
+    }
+    if v.cursor != nil and v.cursor >= v.t0 and v.cursor <= v.t1 {
+        let x = vcd_x(v, v.cursor, x0, w)
+        ops.push(rect_op(x, box.y, 1, box.h, fill: T.warn))
+        ops.push(text_op(x + 4, box.y + 2, 120, 16, f"t = {v.cursor}", color: T.warn, size: 10, family: MONO))
+    }
+    if len(d.signals) == 0 { ops.push(text_op(box.x + 12, box.y + 40, box.w, 20, "No signals in this file", color: T.dim, size: 12)) }
+    ops
+}
+
+
+fn vcd_time_at(ide, e) {
+    let v = ide.vcd
+    let x0 = e.box[0] + NAME_W
+    let w = e.box[2] - NAME_W - 12
+    v.t0 + floor((e.x - x0) * (v.t1 - v.t0) / max(1, w))
+}
+
+
+fn vcd_mouse(ide, e) {
+    if e.type != "mousedown" { return }
+    if e.x - e.box[0] < NAME_W { return }
+    ide.vcd["cursor"] = clamp(vcd_time_at(ide, e), 0, ide.vcd.data.end)
+}
+
+
+fn vcd_zoom(ide, f) {
+    let v = ide.vcd
+    let mid = if v.cursor != nil { v.cursor } else { (v.t0 + v.t1) / 2 }
+    let span = max(4, floor((v.t1 - v.t0) * f))
+    let t0 = max(0, mid - span / 2)
+    v["t0"] = t0
+    v["t1"] = min(max(t0 + span, t0 + 4), max(v.data.end, t0 + 4))
+}
+
+
+fn vcd_scroll(ide, e) {
+    let v = ide.vcd
+    if e.get("ctrl") == true { vcd_zoom(ide, if e.dy < 0 { 0.8 } else { 1.25 }); return }
+    if e.get("shift") == true or abs(e.get("dx", 0.0)) > abs(e.dy) {
+        let d = if abs(e.get("dx", 0.0)) > abs(e.dy) { e.dx } else { e.dy }
+        let step = max(1, floor((v.t1 - v.t0) * d / 600))
+        let t0 = clamp(v.t0 + step, 0, max(0, v.data.end - (v.t1 - v.t0)))
+        v["t1"] = t0 + (v.t1 - v.t0)
+        v["t0"] = t0
+        return
+    }
+    v["top"] = clamp(v.top + (if e.dy > 0 { 1 } else { -1 }), 0, max(0, len(v.data.signals) - 1))
+}
+
+# -- state machines: one row of states per machine, transitions routed below them
+
+const GAP = 56
+
+
+fn draw_machines(ide, box) {
+    let m = ide.machines
+    let ops = [rect_op(box.x, box.y, box.w, box.h, fill: C.bg)]
+    if m.error != nil {
+        ops.push(text_op(box.x + 16, box.y + 16, box.w - 32, box.h - 32, m.error, color: C.dim, size: 13))
+        return ops
+    }
+    let y0 = box.y + 24
+    for mc in m.list {
+        ops.push(text_op(box.x + 24, y0, box.w - 48, 22, f"machine {mc.name}", color: RAV, size: 14, family: MONO, weight: "bold"))
+        let lay = layout_machine(mc, box.x + 24, y0 + 40, box.w - 48)
+        let pos = lay.pos
+        # transitions first, so the states sit on top of their ends
+        let pairs = {}
+        let merged = []
+        let at = {}
+        # transitions between the same two states, in the same direction, share one arrow: "fall | estop"
+        for e in mc.edges {
+            let k = f"{e[0]}>{e[1]}"
+            pairs[k] = true
+            if at.get(k) == nil { at[k] = len(merged); merged.push([e[0], e[1], e[2]]) }
+            elif e[2] != "" { let m0 = merged[at[k]]; m0[2] = if m0[2] == "" { e[2] } else { m0[2] + "  |  " + e[2] } }
+        }
+        let labels = []
+        for e in merged {
+            let a = pos.get(e[0])
+            let b = pos.get(e[1])
+            if a == nil or b == nil { continue }
+            if e[0] == e[1] {
+                # a loop over the state's top
+                let cx = a[0] + BOX_W / 2
+                let top = a[1]
+                ops = ops + dot_line(cx - 20, top, cx - 20, top - 22, C.amber) + dot_line(cx - 20, top - 22, cx + 20, top - 22, C.amber) + dot_line(cx + 20, top - 22, cx + 20, top, C.amber) + arrow_head(cx + 20, top, 0.0, 1.0, C.amber)
+                labels.push([cx, top - 30, e[2]])
+                continue
+            }
+            let ax = a[0] + BOX_W / 2
+            let ay = a[1] + BOX_H / 2
+            let bx = b[0] + BOX_W / 2
+            let by = b[1] + BOX_H / 2
+            let dx = bx - ax
+            let dy = by - ay
+            let len_ = max(1.0, sqrt(dx * dx + dy * dy))
+            let ux = dx / len_
+            let uy = dy / len_
+            # two transitions between the same states run side by side
+            let off = if pairs.get(f"{e[1]}>{e[0]}") == true { 12.0 } else { 0.0 }
+            let ox = -uy * off
+            let oy = ux * off
+            let s0 = box_edge(ax, ay, ux, uy)
+            let s1 = box_edge(bx, by, -ux, -uy)
+            let x1 = ax + ux * s0 + ox
+            let y1 = ay + uy * s0 + oy
+            let x2 = bx - ux * s1 + ox
+            let y2 = by - uy * s1 + oy
+            ops = ops + dot_line(x1, y1, x2, y2, "#7f93aa") + arrow_head(x2, y2, ux, uy, "#9fb3c8")
+            labels.push([(x1 + x2) / 2 + ox * 1.4, (y1 + y2) / 2 + oy * 1.4, e[2]])
+        }
+        # the start marker into the initial state
+        let ip = pos.get(mc.initial)
+        if ip != nil {
+            let sx = ip[0] - 46
+            let sy = ip[1] + BOX_H / 2
+            ops.push(rect_op(sx - 6, sy - 6, 12, 12, radius: 6, fill: C.accent))
+            ops = ops + dot_line(sx + 6, sy, ip[0] - 2, sy, C.accent) + arrow_head(ip[0] - 2, sy, 1.0, 0.0, C.accent)
+        }
+        for sname in mc.states {
+            let p = pos.get(sname)
+            if p == nil { continue }
+            let init = sname == mc.initial
+            ops.push(rect_op(p[0], p[1], BOX_W, BOX_H, radius: 12, fill: "#0f1720", border_width: 2,
+                             border_color: if init { RAV } else { C.accent }))
+            ops.push(text_op(p[0], p[1], BOX_W, BOX_H, sname, color: C.text, size: 14, family: MONO, align: "center"))
+        }
+        for l in labels {
+            if l[2] == "" { continue }
+            let tw = ui.text_width(l[2], 11, "normal", MONO) + 12
+            ops.push(rect_op(l[0] - tw / 2, l[1] - 9, tw, 18, radius: 3, fill: "#0b1016", border_width: 1, border_color: "#2a3a4c"))
+            ops.push(text_op(l[0] - tw / 2, l[1] - 9, tw, 18, l[2], color: "#a5d8e6", size: 11, family: MONO, align: "center"))
+        }
+        y0 = lay.bottom + 40
+    }
+    ops
+}
+
+# columns by distance from the initial state, rows within each column
+fn layout_machine(mc, x, y, w) {
+    let depth = {}
+    let order = [mc.initial]
+    depth[mc.initial] = 0
+    let i = 0
+    while i < len(order) {
+        let s = order[i]
+        for e in mc.edges {
+            if e[0] == s and depth.get(e[1]) == nil { depth[e[1]] = depth[s] + 1; order.push(e[1]) }
+        }
+        i += 1
+    }
+    for s in mc.states { if depth.get(s) == nil { depth[s] = 1; order.push(s) } }
+    let cols = {}
+    let ncol = 0
+    for s in order {
+        let d = depth[s]
+        if cols.get(d) == nil { cols[d] = [] }
+        cols[d].push(s)
+        ncol = max(ncol, d + 1)
+    }
+    let colw = min(360.0, max(BOX_W + 120.0, (w - 60) / max(1, ncol)))
+    let pos = {}
+    let bottom = y
+    let tallest = 0
+    for d in 0..ncol { tallest = max(tallest, len(cols.get(d) or [])) }
+    let rowh = BOX_H + 100.0
+    for d in 0..ncol {
+        let list = cols.get(d) or []
+        let top = y + (tallest - len(list)) * rowh / 2
+        for k, s in enumerate(list) {
+            pos[s] = [x + 60 + d * colw, top + k * rowh]
+            bottom = max(bottom, top + k * rowh + BOX_H)
+        }
+    }
+    {"pos": pos, "bottom": bottom}
+}
+
+# how far from a state's centre, along (ux, uy), its box's border is
+fn box_edge(cx, cy, ux, uy) {
+    let tx = if abs(ux) > 0.0001 { (BOX_W / 2 + 4) / abs(ux) } else { 100000.0 }
+    let ty = if abs(uy) > 0.0001 { (BOX_H / 2 + 4) / abs(uy) } else { 100000.0 }
+    min(tx, ty)
+}
+
+# a line of small squares (the canvas has rectangles only)
+fn dot_line(x1, y1, x2, y2, color) {
+    let dx = x2 - x1
+    let dy = y2 - y1
+    let n = max(1, floor(sqrt(dx * dx + dy * dy) / 2.0))
+    let ops = []
+    for k in 0..n + 1 {
+        let t = float(k) / float(n)
+        ops.push(rect_op(x1 + dx * t - 1, y1 + dy * t - 1, 2, 2, fill: color))
+    }
+    ops
+}
+
+# an arrowhead ending at (x, y), pointing along (ux, uy)
+fn arrow_head(x, y, ux, uy, color) {
+    let ops = []
+    let px = -uy
+    let py = ux
+    for k in 0..8 {
+        let back = k * 1.2
+        let half = k * 0.55
+        let cx = x - ux * back
+        let cy = y - uy * back
+        ops = ops + dot_line(cx - px * half, cy - py * half, cx + px * half, cy + py * half, color)
+    }
+    ops
+}
+
+# ---- the bottom panel ----
+
+
+fn draw_problems(ide, box) {
+    let ops = [rect_op(box.x, box.y, box.w, box.h, fill: "#080b10")]
+    let ps = ide.problems()
+    if len(ps) == 0 {
+        ops.push(text_op(box.x + 12, box.y + 8, box.w - 24, 18, "No problems. Saving a Tulpa file checks it; F7 checks, Ctrl+Alt+P proves.", color: T.dim, size: 12))
+        return ops
+    }
+    let first = max(0, floor(ide.problems_scroll / 20.0))
+    for k in 0..floor(box.h / 20.0) {
+        let i = first + k
+        if i >= len(ps) { break }
+        let p = ps[i]
+        let y = box.y + 4 + k * 20
+        ops.push(rect_op(box.x + 12, y + 6, 8, 8, radius: 4, fill: T.error))
+        ops.push(text_op(box.x + 28, y, box.w - 300, 20, p.msg, color: T.text, size: 12))
+        ops.push(text_op(box.x + box.w - 270, y, 260, 20, f"{basename(p.file)}:{p.line}:{p.col}", color: T.dim, size: 12, family: MONO, align: "right"))
+    }
+    ops
+}
+
+
+fn problems_mouse(ide, e) {
+    if e.type != "mousedown" { return }
+    let ps = ide.problems()
+    let i = max(0, floor(ide.problems_scroll / 20.0)) + floor((e.y - e.box[1] - 4) / 20.0)
+    if i >= 0 and i < len(ps) { ide.open_at(ps[i].file, ps[i].line, ps[i].col) }
+}
+
+
+fn draw_terminal(ide, box) {
+    let ops = [rect_op(box.x, box.y, box.w, box.h, fill: "#080b10")]
+    let lh = 18.0
+    let vis = max(1, floor((box.h - 8) / lh))
+    let maxf = max(0, len(ide.term_lines) - vis)
+    ide.term_scroll = clamp(ide.term_scroll, 0.0, float(maxf))
+    let first = floor(ide.term_scroll)
+    if len(ide.term_lines) == 0 {
+        ops.push(text_op(box.x + 10, box.y + 4, box.w - 20, lh, "Tulpa terminal: an expression goes to `tulpa repl`, `$ check main.rav` runs a tulpa command, `! program args` runs a program.", color: T.dim, size: 12))
+    }
+    for k in 0..vis {
+        let i = first + k
+        if i >= len(ide.term_lines) { break }
+        let l = ide.term_lines[i]
+        let c = if l.starts_with("› ") { T.accent } else { if l.contains("error") { T.error } else { T.text } }
+        ops.push(text_op(box.x + 10, box.y + 4 + k * lh, box.w - 20, lh, l, color: c, size: 12, family: MONO))
+    }
+    ops
+}

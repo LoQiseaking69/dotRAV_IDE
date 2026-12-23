@@ -1,0 +1,55 @@
+# The outline of a Tulpa file: its constants, functions, structs, machines (with their states),
+# interfaces and tests, each with its line, read from the text without running anything.
+
+const KIND_OF = {"const": "c", "fn": "f", "struct": "S", "machine": "M", "state": "s", "interface": "I",
+                 "impl": "i", "enum": "E", "define_test!": "T", "let": "v"}
+
+fn _ident(s) {
+    let out = ""
+    for ch in s.chars() {
+        if (ch >= "a" and ch <= "z") or (ch >= "A" and ch <= "Z") or (ch >= "0" and ch <= "9") or ch == "_" { out = out + ch } else { break }
+    }
+    out
+}
+
+# [{kind, name, line, depth}] in file order
+fn outline_of(text) {
+    let out = []
+    let lines = text.split("\n")
+    let in_machine = false
+    let depth = 0
+    for i, raw in enumerate(lines) {
+        let indent = 0
+        while indent < len(raw) and (raw[indent] == " " or raw[indent] == "\t") { indent += 1 }
+        let l = raw.strip()
+        if l.starts_with("#") or l == "" { continue }
+        if indent == 0 { in_machine = false }
+        let words = l.split(" ")
+        let w0 = words[0]
+        if indent == 0 and (w0 == "const" or w0 == "fn" or w0 == "struct" or w0 == "machine" or w0 == "interface" or w0 == "enum") and len(words) > 1 {
+            let name = _ident(words[1])
+            if name != "" { out.push({"kind": w0, "name": name, "line": i, "depth": 0}) }
+            in_machine = w0 == "machine"
+        } elif indent == 0 and w0 == "impl" and len(words) > 1 {
+            out.push({"kind": "impl", "name": " ".join(words[1..len(words)]).replace("{", "").strip(), "line": i, "depth": 0})
+        } elif indent == 0 and l.starts_with("define_test!(") {
+            out.push({"kind": "define_test!", "name": _ident(l[13..len(l)]), "line": i, "depth": 0})
+        } elif in_machine and w0 == "state" and len(words) > 1 {
+            let name = _ident(words[1])
+            if name != "" { out.push({"kind": "state", "name": name, "line": i, "depth": 1}) }
+        } elif indent > 0 and indent <= 4 and w0 == "fn" and len(words) > 1 and _in_struct(out) {
+            let name = _ident(words[1])
+            if name != "" { out.push({"kind": "fn", "name": name, "line": i, "depth": 1}) }
+        }
+    }
+    out
+}
+
+# a method line belongs to the struct (or impl) last opened at the top level
+fn _in_struct(out) {
+    let i = len(out) - 1
+    while i >= 0 and out[i].depth == 1 { i -= 1 }
+    i >= 0 and (out[i].kind == "struct" or out[i].kind == "impl")
+}
+
+fn kind_letter(k) { KIND_OF.get(k, "•") }

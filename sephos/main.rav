@@ -1,0 +1,13 @@
+# .RAV IDE for SephOS: the Tulpa workbench written in Tulpa on tulpa-ui.
+#
+#   tulpa main.rav [PROJECT-FOLDER | FILE[:LINE[:COL]]]...
+#
+# The editor core is Tulpa Edit's (src/edit, kept in step by tools/sync-edit.rav). The workbench
+# around it (activity bar, explorer, project search, run configurations, problems, the Tulpa
+# terminal, the waveform viewer and state-machine diagrams) is in src/.
+
+import "tulpa-ui-desktop" as desktop
+from "src/app" import make_ide
+
+let made = make_ide(ARGS)
+made[1].run(desktop.Window(background: "#0a0d12"))

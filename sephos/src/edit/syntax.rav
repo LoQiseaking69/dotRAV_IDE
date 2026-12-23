@@ -1,0 +1,317 @@
+# Syntax highlighting: a small, fast lexer per language that turns one line into tokens
+# [start, end, kind] and carries a state across lines (block comments, triple-quoted strings).
+#
+# Kinds: kw, str, num, comment, fn, type, builtin, const, macro, op, punct, key (JSON keys,
+# Markdown headings), self, prop. Anything not covered is plain text.
+
+const RAV_KW = ["let", "mut", "fn", "def", "return", "if", "elif", "else", "while", "for", "in",
+    "break", "continue", "match", "use", "true", "false", "nil", "and", "or", "not", "spawn", "await",
+    "require", "ensure", "invariant", "assert", "loop", "try", "catch", "const", "struct", "interface",
+    "impl", "machine", "when", "always", "import", "from", "as", "state", "on", "signal", "every"]
+const RAV_BUILTINS = ["print", "eprint", "write_out", "input", "read_file", "write_file", "append_file",
+    "read_bytes", "write_bytes", "str", "int", "float", "bool", "repr", "type", "list", "dict", "abs",
+    "min", "max", "sum", "round", "floor", "ceil", "sqrt", "pow", "exp", "log", "log10", "sin", "cos",
+    "tan", "asin", "acos", "atan", "atan2", "hypot", "radians", "degrees", "clamp", "lerp", "len",
+    "range", "map", "filter", "reduce", "sorted", "reversed", "enumerate", "zip", "any", "all", "keys",
+    "values", "items", "hex", "bin", "ord", "chr", "bytes", "decode", "sleep", "sleep_ms", "millis",
+    "micros", "now", "random", "randint", "choice", "format", "error", "exit", "join_all", "quantity",
+    "derive", "check", "implements", "ARGS", "SCRIPT", "PI", "TAU", "E", "HIGH", "LOW"]
+const PY_KW = ["False", "None", "True", "and", "as", "assert", "async", "await", "break", "class",
+    "continue", "def", "del", "elif", "else", "except", "finally", "for", "from", "global", "if",
+    "import", "in", "is", "lambda", "nonlocal", "not", "or", "pass", "raise", "return", "try", "while",
+    "with", "yield", "match", "case"]
+const PY_BUILTINS = ["print", "len", "range", "str", "int", "float", "list", "dict", "set", "tuple",
+    "open", "isinstance", "enumerate", "zip", "map", "filter", "sorted", "min", "max", "sum", "abs",
+    "super", "type", "object", "bool", "repr", "any", "all", "iter", "next", "self", "cls"]
+const RS_KW = ["as", "async", "await", "break", "const", "continue", "crate", "dyn", "else", "enum",
+    "extern", "false", "fn", "for", "if", "impl", "in", "let", "loop", "match", "mod", "move", "mut",
+    "pub", "ref", "return", "Self", "static", "struct", "super", "trait", "true", "type", "unsafe",
+    "use", "where", "while"]
+const JS_KW = ["break", "case", "catch", "class", "const", "continue", "debugger", "default", "delete",
+    "do", "else", "export", "extends", "false", "finally", "for", "function", "if", "import", "in",
+    "instanceof", "let", "new", "null", "return", "super", "switch", "this", "throw", "true", "try",
+    "typeof", "var", "void", "while", "with", "yield", "async", "await", "of", "undefined", "interface",
+    "type", "enum", "implements", "private", "public", "protected", "readonly", "static"]
+const C_KW = ["auto", "break", "case", "char", "const", "continue", "default", "do", "double", "else",
+    "enum", "extern", "float", "for", "goto", "if", "inline", "int", "long", "register", "return",
+    "short", "signed", "sizeof", "static", "struct", "switch", "typedef", "union", "unsigned", "void",
+    "volatile", "while", "bool", "true", "false", "NULL", "class", "namespace", "template", "public",
+    "private", "protected", "virtual", "new", "delete", "this", "nullptr", "uint8_t", "uint16_t",
+    "uint32_t", "uint64_t", "int8_t", "int16_t", "int32_t", "int64_t", "size_t"]
+const SH_KW = ["if", "then", "else", "elif", "fi", "for", "while", "until", "do", "done", "case",
+    "esac", "in", "function", "return", "exit", "export", "local", "readonly", "set", "unset", "shift",
+    "source", "echo", "cd", "true", "false"]
+const TOML_KW = ["true", "false"]
+const JSON_KW = ["true", "false", "null"]
+
+# language name -> lexer config
+const LANGS = {
+    "tulpa": {"line": ["#", "//"], "block": ["/*", "*/"], "kw": RAV_KW, "builtins": RAV_BUILTINS,
+              "quotes": "\"'", "fstr": true, "macros": true, "self": "self", "comment": "# "},
+    "python": {"line": ["#"], "block": nil, "kw": PY_KW, "builtins": PY_BUILTINS, "quotes": "\"'",
+               "fstr": true, "triple": true, "self": "self", "comment": "# "},
+    "rust": {"line": ["//"], "block": ["/*", "*/"], "kw": RS_KW, "builtins": ["Some", "None", "Ok", "Err", "Vec", "String", "Box", "Option", "Result"],
+             "quotes": "\"", "macros": true, "self": "self", "comment": "// "},
+    "javascript": {"line": ["//"], "block": ["/*", "*/"], "kw": JS_KW, "builtins": ["console", "Math", "JSON", "Promise", "Array", "Object", "String", "Number", "window", "document"],
+                   "quotes": "\"'`", "self": "this", "comment": "// "},
+    "c": {"line": ["//"], "block": ["/*", "*/"], "kw": C_KW, "builtins": ["printf", "malloc", "free", "memcpy", "memset", "strlen", "std"],
+          "quotes": "\"'", "comment": "// ", "preproc": true},
+    "shell": {"line": ["#"], "block": nil, "kw": SH_KW, "builtins": [], "quotes": "\"'", "comment": "# ", "vars": true},
+    "toml": {"line": ["#"], "block": nil, "kw": TOML_KW, "builtins": [], "quotes": "\"'", "comment": "# ", "keys": true},
+    "json": {"line": [], "block": nil, "kw": JSON_KW, "builtins": [], "quotes": "\"", "comment": nil, "keys": true},
+    "markdown": {"markdown": true, "comment": nil},
+    "text": {"plain": true, "comment": nil},
+}
+
+const EXT = {"rav": "tulpa", "tulpa": "tulpa", "py": "python", "pyw": "python", "rs": "rust",
+    "js": "javascript", "mjs": "javascript", "ts": "javascript", "tsx": "javascript", "jsx": "javascript",
+    "c": "c", "h": "c", "cpp": "c", "cc": "c", "hpp": "c", "cs": "c", "java": "c", "go": "c", "kt": "c", "swift": "c",
+    "sh": "shell", "bash": "shell", "zsh": "shell", "cmd": "shell", "toml": "toml", "ini": "toml",
+    "cfg": "toml", "conf": "toml", "yaml": "toml", "yml": "toml", "service": "toml", "desktop": "toml",
+    "json": "json", "md": "markdown", "markdown": "markdown", "txt": "text"}
+
+const NAMES = {"tulpa": "Tulpa", "python": "Python", "rust": "Rust", "javascript": "JavaScript",
+    "c": "C / C++", "shell": "Shell", "toml": "Config", "json": "JSON", "markdown": "Markdown", "text": "Plain text"}
+
+fn lang_for(path) {
+    if path == nil { return "tulpa" }
+    let base = path.split("/")[-1]
+    if base == "Makefile" or base == "Dockerfile" or base == ".bashrc" or base == ".profile" { return "shell" }
+    let parts = base.split(".")
+    if len(parts) < 2 { return "text" }
+    EXT.get(parts[-1].lower(), "text")
+}
+
+fn comment_prefix(lang) { LANGS.get(lang, LANGS.text).get("comment") }
+fn lang_name(lang) { NAMES.get(lang, lang) }
+
+fn _ident_start(c) { c.is_alpha() or c == "_" }
+fn _ident(c) { c.is_alpha() or c.is_digit() or c == "_" }
+
+fn _is_upper_word(w) {
+    let letters = false
+    for c in w.chars() {
+        if c.is_alpha() { letters = true; if c != c.upper() { return false } }
+    }
+    letters and len(w) > 1
+}
+
+fn _starts(line, i, s) { line[i..min(len(line), i + len(s))] == s }
+
+# Tokenizes one line. state: 0 normal, 1 in block comment, 2 in triple-double string,
+# 3 in triple-single string, 4 in Markdown code fence. Returns [tokens, state_out].
+fn tokenize(line, state, lang) {
+    let cfg = LANGS.get(lang, LANGS.text)
+    if cfg.get("plain") == true { return [[], 0] }
+    if cfg.get("markdown") == true { return _markdown(line, state) }
+    let toks = []
+    let n = len(line)
+    let i = 0
+    # continue a multi-line construct
+    if state == 1 {
+        let close = cfg.block[1]
+        let j = line.find(close)
+        if j < 0 { return [[[0, n, "comment"]], 1] }
+        toks.push([0, j + len(close), "comment"])
+        i = j + len(close)
+        state = 0
+    } elif state == 2 or state == 3 {
+        let q = if state == 2 { "\"\"\"" } else { "'''" }
+        let j = line.find(q)
+        if j < 0 { return [[[0, n, "str"]], state] }
+        toks.push([0, j + 3, "str"])
+        i = j + 3
+        state = 0
+    }
+    let kw = cfg.get("kw", [])
+    let builtins = cfg.get("builtins", [])
+    let quotes = cfg.get("quotes", "\"")
+    let line_cmts = cfg.get("line", [])
+    let block = cfg.get("block")
+    # first non-blank for shell/C preprocessor
+    while i < n {
+        let c = line[i]
+        if c == " " or c == "\t" { i += 1; continue }
+        # comments
+        let lc = false
+        for p in line_cmts { if _starts(line, i, p) { lc = true; break } }
+        if lc { toks.push([i, n, "comment"]); return [toks, 0] }
+        if block != nil and _starts(line, i, block[0]) {
+            let rest = line[i + 2..n]
+            let j = rest.find(block[1])
+            if j < 0 { toks.push([i, n, "comment"]); return [toks, 1] }
+            toks.push([i, i + 2 + j + len(block[1]), "comment"])
+            i = i + 2 + j + len(block[1])
+            continue
+        }
+        if cfg.get("preproc") == true and c == "#" { toks.push([i, n, "macro"]); return [toks, 0] }
+        # strings (f-strings and triple quotes)
+        let fpre = cfg.get("fstr") == true and (c == "f" or c == "r" or c == "b") and i + 1 < n and quotes.contains(line[i + 1])
+        if quotes.contains(c) or fpre {
+            let s0 = i
+            if fpre { i += 1 }
+            let q = line[i]
+            if cfg.get("triple") == true and _starts(line, i, q * 3) {
+                let rest = line[i + 3..n]
+                let j = rest.find(q * 3)
+                if j < 0 { toks.push([s0, n, "str"]); return [toks, if q == "\"" { 2 } else { 3 }] }
+                i = i + 3 + j + 3
+                toks.push([s0, i, "str"])
+                continue
+            }
+            i += 1
+            while i < n and line[i] != q {
+                if line[i] == "\\" { i += 1 }
+                i += 1
+            }
+            i = min(n, i + 1)
+            let kind = "str"
+            if cfg.get("keys") == true {
+                let k = i
+                while k < n and line[k] == " " { k += 1 }
+                if k < n and line[k] == ":" { kind = "key" }
+            }
+            toks.push([s0, i, kind])
+            continue
+        }
+        if cfg.get("vars") == true and c == "$" {
+            let s0 = i
+            i += 1
+            if i < n and line[i] == "{" { while i < n and line[i] != "}" { i += 1 }; i = min(n, i + 1) }
+            else { while i < n and _ident(line[i]) { i += 1 } }
+            toks.push([s0, i, "const"])
+            continue
+        }
+        # numbers (with _ separators, hex, floats, exponents)
+        if c.is_digit() or (c == "." and i + 1 < n and line[i + 1].is_digit()) {
+            let s0 = i
+            i += 1
+            while i < n and (_ident(line[i]) or (line[i] == "." and i + 1 < n and line[i + 1].is_digit())) { i += 1 }
+            toks.push([s0, i, "num"])
+            continue
+        }
+        if _ident_start(c) {
+            let s0 = i
+            while i < n and _ident(line[i]) { i += 1 }
+            let w = line[s0..i]
+            let kind = nil
+            if cfg.get("keys") == true and lang == "toml" and s0 == len(line) - len(line.lstrip()) {
+                let k = i
+                while k < n and line[k] == " " { k += 1 }
+                if k < n and line[k] == "=" { kind = "key" }
+            }
+            if kind != nil {
+            } elif w in kw {
+                kind = "kw"
+            } elif w == cfg.get("self") {
+                kind = "self"
+            } elif cfg.get("macros") == true and i < n and line[i] == "!" and not (i + 1 < n and line[i + 1] == "=") {
+                i += 1
+                kind = "macro"
+            } elif i < n and line[i] == "(" {
+                kind = if w in builtins { "builtin" } else { "fn" }
+            } elif w in builtins {
+                kind = "builtin"
+            } elif _is_upper_word(w) {
+                kind = "const"
+            } elif w[0] != w[0].lower() {
+                kind = "type"
+            } elif s0 > 0 and line[s0 - 1] == "." {
+                kind = "prop"
+            } elif i + 1 < n and line[i] == ":" and line[i + 1] == ":" {
+                kind = "type"
+            }
+            if kind != nil { toks.push([s0, i, kind]) }
+            continue
+        }
+        if "+-*/%=<>!&|^~?".contains(c) {
+            let s0 = i
+            while i < n and "+-*/%=<>!&|^~?.".contains(line[i]) and not (i > s0 and (_starts(line, i, "//") or _starts(line, i, "/*"))) { i += 1 }
+            toks.push([s0, i, "op"])
+            continue
+        }
+        if "(){}[],;:.".contains(c) {
+            if c == "." and i + 1 < n and line[i + 1] == "." {
+                toks.push([i, i + 2, "op"])
+                i += 2
+                continue
+            }
+            toks.push([i, i + 1, "punct"])
+            i += 1
+            continue
+        }
+        i += 1
+    }
+    [toks, 0]
+}
+
+fn _markdown(line, state) {
+    let n = len(line)
+    let t = line.lstrip()
+    if t.starts_with("```") or t.starts_with("~~~") {
+        return [[[0, n, "macro"]], if state == 4 { 0 } else { 4 }]
+    }
+    if state == 4 { return [[[0, n, "str"]], 4] }
+    if t.starts_with("#") { return [[[0, n, "key"]], 0] }
+    let toks = []
+    if t.starts_with(">") { return [[[0, n, "comment"]], 0] }
+    if t.starts_with("- ") or t.starts_with("* ") or t.starts_with("+ ") {
+        let k = n - len(t)
+        toks.push([k, k + 1, "kw"])
+    }
+    let i = 0
+    while i < n {
+        let c = line[i]
+        if c == "`" {
+            let j = line[i + 1..n].find("`")
+            if j >= 0 { toks.push([i, i + j + 2, "str"]); i = i + j + 2; continue }
+        }
+        if c == "*" and i + 1 < n and line[i + 1] == "*" {
+            let j = line[i + 2..n].find("**")
+            if j >= 0 { toks.push([i, i + j + 4, "type"]); i = i + j + 4; continue }
+        }
+        if c == "[" {
+            let j = line[i..n].find("](")
+            if j > 0 {
+                let k = line[i + j..n].find(")")
+                if k > 0 { toks.push([i, i + j + 1, "fn"]); toks.push([i + j + 1, i + j + k + 1, "comment"]); i = i + j + k + 1; continue }
+            }
+        }
+        i += 1
+    }
+    [toks, 0]
+}
+
+# Per-buffer highlighting state: the lexer state at the start of each line, recomputed from the
+# first edited line on, and a token cache keyed by (state, text).
+struct Highlighter {
+    lang: str = "text"
+    states: list = [0]
+    cache: dict = {}
+
+    fn reset(self, lang) { self.lang = lang; self.states = [0]; self.cache = {} }
+
+    fn _line(self, text, st) {
+        let k = f"{st}|{text}"
+        let hit = self.cache.get(k)
+        if hit != nil { return hit }
+        let r = tokenize(text, st, self.lang)
+        if len(self.cache) > 6000 { self.cache = {} }
+        self.cache[k] = r
+        r
+    }
+
+    # Tokens for line l of buffer b (brings the state list up to date as far as needed).
+    fn tokens(self, b, l) {
+        if b.dirty_from < len(self.states) - 1 {
+            self.states = self.states[0..b.dirty_from + 1]
+        }
+        b.dirty_from = max(b.dirty_from, len(self.states) - 1)
+        while len(self.states) <= l {
+            let i = len(self.states) - 1
+            self.states.push(self._line(b.lines[i], self.states[i])[1])
+        }
+        b.dirty_from = len(self.states) - 1
+        self._line(b.lines[l], self.states[l])[0]
+    }
+}

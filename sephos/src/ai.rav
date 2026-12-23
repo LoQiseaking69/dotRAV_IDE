@@ -1,0 +1,265 @@
+# Tulpa AI chat for .RAV IDE on SephOS: the chat on the right edge (Ctrl+Alt+B).
+#
+# What is sent: your messages and, only when attached, the open file or the selection. Requests go
+# through src/ai_worker.rav, a child process, so the IDE never waits on the network. The key and
+# endpoint are kept in ~/.config/ravide/tulpa-ai.json (readable by you only), or come from
+# TULPA_AI_API_KEY. Model output is shown as text only: nothing in it is opened or run.
+
+from "edit/field" import Field
+
+const DEFAULT_ENDPOINT = "https://tulpa-api-production.up.railway.app"
+const MAX_CONTEXT_CHARS = 40000
+const MAX_HISTORY_CHARS = 120000
+
+struct AiChat {
+    open: bool = false
+    items: list = []             # [{role: user|assistant|error, text, chip}]
+    history: list = []           # what is sent: [{role, content}]
+    input: Field = Field(placeholder: "Ask Tulpa AI…")
+    key: str = ""
+    endpoint: str = DEFAULT_ENDPOINT
+    model: str = "tulpa"
+    models: list = []
+    attach_file: bool = true
+    attach_sel: bool = true
+    conversation_id: any = nil
+    proc: any = nil
+    _out: str = ""
+    _reply: any = nil
+    _kind: str = ""
+    settings_open: bool = false
+    key_field: Field = Field(placeholder: "tlp_…  your Tulpa AI API key")
+    endpoint_field: Field = Field(placeholder: "https://…")
+    scroll: float = 1000000000.0
+    config_dir: str = ""
+    status: str = ""
+
+    fn settings_path(self) { self.config_dir + "/tulpa-ai.json" }
+
+    fn load(self, home) {
+        self.config_dir = (if home != "" { home } else { "/tmp" }) + "/.config/ravide"
+        let p = self.settings_path()
+        if os::is_file(p) {
+            try {
+                let j = json::decode(read_file(p))
+                self.key = str(j.get("key") or "")
+                self.endpoint = str(j.get("endpoint") or DEFAULT_ENDPOINT)
+                self.model = str(j.get("model") or "tulpa")
+                self.attach_file = j.get("attach_file") != false
+            } catch e { }
+        }
+        if self.key == "" { self.key = proc::env("TULPA_AI_API_KEY", "") }
+        self
+    }
+
+    fn save(self) {
+        os::mkdir(self.config_dir)
+        let p = self.settings_path()
+        write_file(p, json::encode({"key": self.key, "endpoint": self.endpoint, "model": self.model,
+                                    "attach_file": self.attach_file}))
+        try { os::chmod(p, 384) } catch e { }        # 0600: the key is yours alone
+    }
+
+    fn open_settings(self) {
+        self.settings_open = true
+        self.key_field.set("")
+        self.endpoint_field.set(self.endpoint)
+    }
+
+    fn save_settings(self) {
+        let k = self.key_field.text.strip()
+        if k != "" { self.key = k }
+        let e = self.endpoint_field.text.strip()
+        if e != "" { self.endpoint = e }
+        self.key_field.set("")
+        self.save()
+        self.settings_open = false
+        self.status = if self.key != "" { "Saved. Your key stays on this computer." } else { "Saved, but there is no key yet." }
+        self.refresh_models()
+    }
+
+    fn forget_key(self) {
+        self.key = ""
+        self.save()
+        self.status = "The key is removed from this computer."
+    }
+
+    fn busy(self) { self.proc != nil }
+
+    fn new_chat(self) {
+        self.stop()
+        self.items = []
+        self.history = []
+        self.conversation_id = nil
+        self.status = ""
+    }
+
+    # the file and selection to attach, as one block after the question
+    fn context_block(self, path, text, sel) {
+        let parts = []
+        let chip = []
+        if self.attach_sel and sel != nil and sel != "" {
+            parts.push(f"Selected code:\n```tulpa\n{sel[0..MAX_CONTEXT_CHARS]}\n```")
+            chip.push("selection")
+        } elif self.attach_file and path != nil and text != nil {
+            parts.push(f"The open file, {path}:\n```tulpa\n{text[0..MAX_CONTEXT_CHARS]}\n```")
+            chip.push(path.split("/").pop())
+        }
+        ["\n\n".join(parts), ", ".join(chip)]
+    }
+
+    fn trimmed_history(self) {
+        let out = []
+        let total = 0
+        let i = len(self.history) - 1
+        while i >= 0 {
+            total += len(self.history[i].content)
+            if total > MAX_HISTORY_CHARS and len(out) > 0 { break }
+            out.insert(0, self.history[i])
+            i -= 1
+        }
+        out
+    }
+
+    fn send(self, tulpa, worker, path, text, sel) {
+        let q = self.input.text.strip()
+        if q == "" or self.busy() { return }
+        if self.key == "" {
+            self.items.push({"role": "error", "text": "Add your Tulpa AI API key first (the gear above).", "chip": ""})
+            self.open_settings()
+            return
+        }
+        self.input.set("")
+        let c = self.context_block(path, text, sel)
+        let content = if c[0] != "" { q + "\n\n" + c[0] } else { q }
+        self.history.push({"role": "user", "content": content})
+        self.items.push({"role": "user", "text": q, "chip": c[1]})
+        self._reply = {"role": "assistant", "text": "", "chip": "", "pending": true}
+        self.items.push(self._reply)
+        self.scroll = 1000000000.0
+        self._start(tulpa, worker, "/v1/chat/completions",
+                    {"messages": self.trimmed_history(), "model": self.model, "stream": true, "max_tokens": 1024,
+                     "temperature": 0.4, "conversation_id": self.conversation_id, "tools": false, "reasoning": false},
+                    "chat")
+    }
+
+    fn refresh_models(self, tulpa = nil, worker = nil) {
+        if tulpa == nil or self.key == "" or self.busy() { return }
+        self._start(tulpa, worker, "/v1/models", nil, "models")
+    }
+
+    fn _start(self, tulpa, worker, path, body, kind) {
+        self._out = ""
+        self._kind = kind
+        try {
+            self.proc = proc::start(tulpa, [worker], {"interactive": true})
+            self.proc.write(json::encode({"endpoint": self.endpoint, "key": self.key, "path": path, "body": body}) + "\n")
+            self.status = if kind == "chat" { "Tulpa AI is thinking…  Esc stops it" } else { "" }
+        } catch err {
+            self.proc = nil
+            self._fail(f"Couldn't start the Tulpa AI request: {err}")
+        }
+    }
+
+    fn stop(self) {
+        if self.proc != nil { try { self.proc.terminate() } catch e { } }
+        self.proc = nil
+        if self._reply != nil and self._reply.get("pending") == true {
+            self._reply["pending"] = false
+            if self._reply.text == "" { self._reply["text"] = "(stopped)" }
+        }
+        self.status = ""
+    }
+
+    fn _fail(self, msg) {
+        if self._reply != nil and self._reply.get("pending") == true {
+            self._reply["role"] = "error"
+            self._reply["text"] = msg
+            self._reply["pending"] = false
+        } else {
+            self.items.push({"role": "error", "text": msg, "chip": ""})
+        }
+        self.status = ""
+    }
+
+    # reads the worker's lines; true when something changed
+    fn poll(self) {
+        if self.proc == nil { return false }
+        let got = false
+        try {
+            let o = self.proc.read()
+            if o != nil and o != "" { self._out = self._out + o; got = true }
+        } catch e { }
+        if self._out.contains("[END]") or (self.proc != nil and self.proc.poll() != nil) {
+            try { let o = self.proc.read(); if o != nil { self._out = self._out + o } } catch e { }
+            for line in self._out.split("\n") {
+                let s = line.strip()
+                if s == "" or s == "[END]" { continue }
+                let ev = nil
+                try { ev = json::decode(s) } catch e { continue }
+                self._event(ev)
+            }
+            self.proc = nil
+            if self._reply != nil and self._reply.get("pending") == true {
+                self._reply["pending"] = false
+                if self._reply.role == "assistant" {
+                    if self._reply.text == "" { self._reply["text"] = "(no answer)" }
+                    self.history.push({"role": "assistant", "content": self._reply.text})
+                }
+            }
+            if self.status.starts_with("Tulpa AI is thinking") { self.status = "" }
+            self.scroll = 1000000000.0
+            got = true
+        }
+        got
+    }
+
+    fn _event(self, ev) {
+        let t = ev.get("type")
+        if t == "error" { self._fail(str(ev.get("message") or "error")); return }
+        if t == "models" {
+            let d = ev.get("data")
+            let items = if type(d) == "dict" { d.get("data") or d.get("models") or [] } else { d or [] }
+            self.models = []
+            for m in items {
+                if type(m) == "str" { self.models.push(m) }
+                elif type(m) == "dict" and m.get("allowed") != false and m.get("available") != false { self.models.push(str(m.get("id"))) }
+            }
+            return
+        }
+        if self._reply == nil { return }
+        if t == "start" {
+            if ev.get("conversation_id") != nil { self.conversation_id = ev.get("conversation_id") }
+            if ev.get("model") != nil { self._reply["chip"] = str(ev.get("model")) }
+        } elif t == "delta" {
+            self._reply["text"] = self._reply.text + str(ev.get("content") or "")
+        } elif t == "done" {
+            let u = ev.get("usage")
+            if type(u) == "dict" and u.get("total_tokens") != nil {
+                self._reply["chip"] = (if self._reply.chip != "" { self._reply.chip + " · " } else { "" }) + f"{u.get('total_tokens')} tokens"
+            }
+        }
+    }
+}
+
+# ```fenced``` blocks of an answer, in order: [{lang, code}]
+fn code_blocks(text) {
+    let out = []
+    let lines = text.split("\n")
+    let i = 0
+    while i < len(lines) {
+        let l = lines[i].strip()
+        if l.starts_with("```") {
+            let lang = l[3..len(l)].strip()
+            let body = []
+            i += 1
+            while i < len(lines) and not lines[i].strip().starts_with("```") {
+                body.push(lines[i])
+                i += 1
+            }
+            out.push({"lang": lang, "code": "\n".join(body)})
+        }
+        i += 1
+    }
+    out
+}

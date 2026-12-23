@@ -1,0 +1,791 @@
+# .RAV IDE for SephOS: the workbench around Tulpa Edit's editor (src/edit/). An activity bar picks
+# the side bar's view (Explorer, Search, Run, Machines), the bottom panel has Output, Problems and
+# a Tulpa terminal, and the centre shows the editor, a waveform for .vcd files, or the state-machine
+# diagrams of the current file. Keys go to the workbench first, then to the editor.
+
+import "tulpa-ui" as ui
+from "edit/editor" import Editor, basename, dirname, pretty_path, abs_path, join_path, combo_of, fuzzy
+from "commands" import ide_commands, combo_key
+from "edit/field" import Field
+from "project" import load_project, file_configs, config_argv, kind_label, native_output, find_projects, NATIVE_KINDS
+from "ai" import AiChat
+from "outline" import outline_of
+from "search" import find_in_files
+from "vcd" import parse_vcd
+from "machines" import parse_graph
+
+const IDE_VERSION = "0.1.0"
+const SIDES = ["explorer", "search", "run", "machines"]
+
+struct Ide {
+    ed: any = nil
+    app: any = nil
+    side: str = "explorer"
+    side_open: bool = true
+    bottom: str = "output"           # output | problems | terminal
+    bottom_open: bool = false
+    project: any = nil
+    run_sel: int = 0
+    run_kind: str = ""               # the kind of the configuration running now
+    run_file: str = ""
+    search_q: Field = Field(placeholder: "Search the project")
+    search_glob: Field = Field(placeholder: "Files to include, e.g. *.rav")
+    search_case: bool = false
+    search_results: list = []
+    search_scroll: float = 0.0
+    side_scroll: float = 0.0
+    term_in: Field = Field(placeholder: "Tulpa expression · $ tulpa command · ! program")
+    term_lines: list = []
+    term_scroll: float = 1000000000.0
+    repl: any = nil
+    _repl_tail: str = ""
+    history: list = []
+    hist_i: int = -1
+    focus: str = "editor"            # editor | search | glob | terminal (the editor's own focus inside)
+    vcd: any = nil                   # {path, data, t0, t1, cursor, top}
+    machines: any = nil              # {path, list, error}
+    centre: str = "welcome"          # welcome | editor | vcd | machines
+    problems_scroll: float = 0.0
+    focus_ai_field: str = "key"
+    logo_ready: bool = false
+    logo_tried: bool = false
+    chat_links: list = []
+    # the workbench
+    ai: AiChat = AiChat()
+    menu: str = ""                   # the open menu's name, or ""
+    modal: str = ""                  # about | shortcuts | ""
+    side_w: float = 272.0
+    bottom_h: float = 232.0
+    ai_w: float = 384.0
+    outline_h: float = 0.42          # share of the side bar the outline takes under the explorer
+    drag: any = nil                  # a splitter being dragged: {what, start, from}
+    proofs: list = []                # [{file, line, kind, status, text, detail, context}]
+    proofs_scroll: float = 0.0
+    con_filter: Field = Field(placeholder: "filter…")
+    recent: list = []
+    projects: list = []
+    tulpa_version: str = ""
+    home: str = ""
+    src_dir: str = ""                # this program's src/ (for the AI worker)
+    _native: any = nil
+    _native_next: any = nil          # an executable to run after its build succeeds
+    _ver_proc: any = nil
+
+    fn attach(self, ed, home = "", src_dir = "") {
+        self.ed = ed
+        self.home = home
+        self.src_dir = src_dir
+        self.project = load_project(ed.root)
+        self.ai.load(home)
+        self.load_layout()
+        self.projects = find_projects(ed.root)
+        if ed.buf().path != nil { self.centre = "editor"; self.note_recent(ed.buf().path) }
+        try { self._ver_proc = proc::start(ed.tulpa_exe(), ["-V"], {}) } catch e { }
+        self
+    }
+
+    # ---- the workbench: layout, welcome, recent files ----
+    fn config_dir(self) { (if self.home != "" { self.home } else { "/tmp" }) + "/.config/ravide" }
+
+    fn load_layout(self) {
+        let p = self.config_dir() + "/layout.json"
+        if not os::is_file(p) { return }
+        try {
+            let j = json::decode(read_file(p))
+            self.side_w = clamp(float(j.get("side_w", 272)), 180.0, 520.0)
+            self.bottom_h = clamp(float(j.get("bottom_h", 232)), 120.0, 600.0)
+            self.ai_w = clamp(float(j.get("ai_w", 384)), 280.0, 640.0)
+            self.side_open = j.get("side_open", true) == true
+            self.bottom_open = j.get("bottom_open", false) == true
+            self.ai.open = j.get("ai_open", false) == true
+            self.recent = (j.get("recent") or []).filter(|f| os::is_file(f))[0..10]
+        } catch e { }
+    }
+
+    fn save_layout(self) {
+        try {
+            os::mkdir(self.config_dir())
+            write_file(self.config_dir() + "/layout.json", json::encode({
+                "side_w": self.side_w, "bottom_h": self.bottom_h, "ai_w": self.ai_w, "side_open": self.side_open,
+                "bottom_open": self.bottom_open, "ai_open": self.ai.open, "recent": self.recent}))
+        } catch e { }
+    }
+
+    fn reset_layout(self) {
+        self.side_w = 272.0
+        self.bottom_h = 232.0
+        self.ai_w = 384.0
+        self.side_open = true
+        self.side = "explorer"
+        self.bottom_open = false
+        self.ai.open = false
+        self.save_layout()
+        self.ed.say("Layout reset")
+    }
+
+    fn note_recent(self, path) {
+        if path == nil { return }
+        self.recent = [path] + self.recent.filter(|f| f != path)
+        self.recent = self.recent[0..10]
+    }
+
+    fn home_documents(self) {
+        if self.home != "" and os::is_dir(self.home + "/Documents") { self.home + "/Documents" } else { self.ed.root }
+    }
+
+    fn open_folder(self, d) {
+        self.ed.root = d
+        self.ed.expanded[d] = true
+        self.project = load_project(d)
+        self.projects = find_projects(d)
+        self.side = "explorer"
+        self.side_open = true
+        for name in ["main.rav", "src/main.rav"] {
+            if os::is_file(d + "/" + name) { self.open_at(d + "/" + name, nil, nil); return }
+        }
+        self.show_welcome()
+    }
+
+    fn show_welcome(self) {
+        self.centre = "welcome"
+        self.projects = find_projects(self.ed.root)
+    }
+
+    fn new_tulpa_file(self) {
+        self.ed.new_buffer()
+        self.ed.focus = "editor"
+        self.centre = "editor"
+    }
+
+    fn native_note(self) {
+        if self._native == nil {
+            let found = false
+            try { found = proc::which("clang") != nil } catch e { }
+            self._native = if found { "" } else { "Needs clang (the native compiler), which isn't on SephOS yet" }
+        }
+        if self._native == "" { nil } else { self._native }
+    }
+
+    fn show_dock(self, which) {
+        self.bottom = which
+        self.bottom_open = true
+        if which == "terminal" { self.focus = "terminal" }
+    }
+
+    fn toggle_ai(self) {
+        self.ai.open = not self.ai.open
+        if self.ai.open { self.focus = "ai" } elif self.focus == "ai" { self.focus = "editor" }
+    }
+
+    fn ai_open(self) { self.ai.open = true; self.focus = "ai" }
+
+    fn pick_model(self) {
+        let ms = if len(self.ai.models) > 0 { self.ai.models } else { ["tulpa"] }
+        let items = []
+        for m in ms {
+            let name = m
+            items.push({"label": name, "detail": if name == self.ai.model { "in use" } else { "" }, "run": || { self.ai.model = name; self.ai.save() }})
+        }
+        if self.centre == "welcome" { self.centre = "editor" }
+        self.ed.open_overlay("ravcmd", "Tulpa AI model", "", items)
+        self.ed.overlay["all"] = items
+        self.ai.refresh_models(self.ed.tulpa_exe(), self.ai_worker())
+    }
+
+    fn ai_worker(self) { self.src_dir + "/ai_worker.rav" }
+
+    fn ai_send(self) {
+        let b = self.ed.buf()
+        let sel = if b.has_sel() { b.sel_text() } else { nil }
+        self.ai.send(self.ed.tulpa_exe(), self.ai_worker(), b.path, b.text(), sel)
+    }
+
+    fn ask_about_selection(self) {
+        self.ai_open()
+        let b = self.ed.buf()
+        if b.has_sel() {
+            self.ai.attach_sel = true
+            if self.ai.input.text == "" { self.ai.input.set("Explain this code") }
+        }
+    }
+
+    # inserts an answer's code at the editor's cursor (undoable, like typing)
+    fn insert_code(self, code) {
+        self.centre = "editor"
+        self.ed.focus = "editor"
+        self.focus = "editor"
+        self.ed.buf().insert(code)
+        self.ed.say("Inserted at the cursor (Ctrl+Z undoes it)")
+    }
+
+    fn open_palette(self) {
+        self.centre = if self.centre == "welcome" { "editor" } else { self.centre }
+        let items = []
+        for c in ide_commands_for_palette(self) { items.push(c) }
+        self.ed.open_overlay("ravcmd", "Run a command", "", items)
+        self.ed.overlay["all"] = items
+    }
+
+    fn pick_config(self) {
+        let cs = self.configs()
+        if len(cs) == 0 { self.ed.say("Open a Tulpa file or a project with run configurations first"); return }
+        let items = []
+        for i, c in enumerate(cs) {
+            let idx = i
+            items.push({"label": c.name, "detail": kind_label(c.kind), "run": || { self.run_sel = idx; self.ed.say(f"Run target: {c.name}") }})
+        }
+        if self.centre == "welcome" { self.centre = "editor" }
+        self.ed.open_overlay("ravcmd", "Select the run target", "", items)
+        self.ed.overlay["all"] = items
+    }
+
+    fn pick_board(self, kind) {
+        let b = self.ed.buf()
+        if kind == "firmware" and self.native_note() != nil { self.ed.say(self.native_note(), "error"); return }
+        let boards = [["rp2040", "Raspberry Pi Pico / RP2040"], ["esp32c3", "ESP32-C3 (RISC-V)"], ["esp32c6", "ESP32-C6 (RISC-V)"],
+                      ["esp32", "ESP32 (Xtensa)"], ["esp32s3", "ESP32-S3 (Xtensa)"], ["cortex-m4f", "Cortex-M4F (STM32F4, nRF52)"],
+                      ["cortex-m0", "Cortex-M0/M0+"], ["riscv32", "RV32IMAC"], ["linux", "Linux board (Raspberry Pi and others)"]]
+        let items = []
+        for bd in boards {
+            let t = bd[0]
+            items.push({"label": bd[1], "detail": t, "run": || {
+                if kind == "new" {
+                    let dir = join_path(self.ed.root, f"{t}-firmware")
+                    self.run_config({"name": f"New {t} project", "kind": "new", "file": dir, "dir": dir, "target": t, "args": []})
+                } elif b.path != nil {
+                    self.run_config({"name": f"Firmware for {t}", "kind": "firmware", "file": b.path, "target": t, "args": []})
+                }
+            }})
+        }
+        if self.centre == "welcome" { self.centre = "editor" }
+        self.ed.open_overlay("ravcmd", if kind == "new" { "New firmware project for…" } else { "Build firmware for…" }, "", items)
+        self.ed.overlay["all"] = items
+    }
+
+    fn goto_symbol(self) {
+        let b = self.ed.buf()
+        let items = []
+        for sym in outline_of(b.text()) {
+            let ln = sym.line
+            items.push({"label": f"{sym.kind} {sym.name}", "detail": f"line {ln + 1}", "run": || { b.move_to([ln, 0]); self.ed.center_cursor() }})
+        }
+        self.centre = "editor"
+        self.ed.open_overlay("ravcmd", "Go to symbol", "", items)
+        self.ed.overlay["all"] = items
+    }
+
+    fn remote_sim_help(self) {
+        self.show_dock("output")
+        self.ed.panel_title = "Remote simulator"
+        self.ed.panel_lines = [
+            "A program can drive a simulator on another machine:",
+            "  let sim = cosim::connect(\"tls://host:7000\", {\"ca\": \"server-ca.pem\"})",
+            "On that machine: python -m tulpa_bridge serve --model m.xml --host 0.0.0.0 --tls-cert server.pem --tls-key server.key",
+            "The Tulpa Physics engine, which runs here with no other machine, is the next part of .RAV IDE for SephOS.",
+        ]
+    }
+
+    fn show_shortcuts(self) { self.modal = "shortcuts" }
+    fn show_about(self) { self.modal = "about" }
+
+    # ---- splitters ----
+    fn splitter(self, what, e) {
+        if e.type == "mousedown" {
+            let start = if what == "bottom" { e.y } else { e.x }
+            let from = self.bottom_h
+            if what == "side" { from = self.side_w }
+            if what == "ai" { from = self.ai_w }
+            self.drag = {"what": what, "start": start, "from": from}
+        } elif e.type == "mousemove" and self.drag != nil {
+            let d = self.drag
+            if d.what == "side" { self.side_w = clamp(d.from + (e.x - d.start), 180.0, 520.0) }
+            elif d.what == "ai" { self.ai_w = clamp(d.from - (e.x - d.start), 280.0, 640.0) }
+            else { self.bottom_h = clamp(d.from - (e.y - d.start), 120.0, 600.0) }
+        } elif e.type == "mouseup" {
+            self.drag = nil
+            self.save_layout()
+        }
+    }
+
+    # ---- configurations ----
+    fn configs(self) {
+        let out = []
+        for c in self.project.configs { out.push(c) }
+        let b = self.ed.buf()
+        if b.path != nil and b.lang == "tulpa" {
+            for c in file_configs(b.path) { out.push(c) }
+        }
+        out
+    }
+
+    fn run_config(self, c) {
+        let ed = self.ed
+        if c.kind in NATIVE_KINDS and self.native_note() != nil {
+            ed.say(f"{kind_label(c.kind)}: {self.native_note()}", "error")
+            return
+        }
+        if self.centre == "welcome" { self.centre = "editor" }
+        # save what is open first, as a run would read it from disk
+        for b in ed.buffers { if b.path != nil and b.dirty() { ed.save(b) } }
+        ed.stop_run(quiet: true)
+        let argv = config_argv(c)
+        ed.panel_title = f"{kind_label(c.kind)} · {c.name}"
+        ed.panel_lines = ["$ tulpa " + " ".join(argv.map(|a| pretty_path(a)))]
+        if c.kind == "cosim" {
+            ed.panel_lines.push("[the MuJoCo co-simulator isn't on SephOS yet: this runs the program on its own]")
+        }
+        ed.panel_scroll = 0.0
+        ed._run_tail = ""
+        ed._run_err_tail = ""
+        self.bottom = "output"
+        self.bottom_open = true
+        self.run_kind = c.kind
+        self.run_file = c.file
+        try {
+            ed.run_proc = proc::start(ed.tulpa_exe(), argv, {"cwd": dirname(c.file), "env": {"TULPA_TELEMETRY": "1"}})
+            self._native_next = native_output(c)
+            ed.run_started = millis()
+            ed.say(f"{kind_label(c.kind)}: {c.name} (Shift+F5 stops it)")
+        } catch err {
+            ed.run_proc = nil
+            ed.panel_lines.push(f"couldn't start: {err}")
+            ed.say(f"Couldn't start {c.name}: {err}", "error")
+        }
+    }
+
+    fn run_selected(self) {
+        let cs = self.configs()
+        if len(cs) == 0 { self.ed.say("Open a Tulpa file or a project with run configurations first"); return }
+        self.run_config(cs[clamp(self.run_sel, 0, len(cs) - 1)])
+    }
+
+    fn run_current(self, kind) {
+        let b = self.ed.buf()
+        if b.path == nil or b.lang != "tulpa" { self.ed.say("Open and save a Tulpa (.rav) file first"); return }
+        for c in file_configs(b.path) { if c.kind == kind { self.run_config(c); return } }
+        self.run_config({"name": f"{kind_label(kind)}: {basename(b.path)}", "kind": kind, "file": b.path, "args": []})
+    }
+
+    # After a run ends: problems from check and prove output, diagrams from graph.
+    fn after_run(self) {
+        let ed = self.ed
+        let ok = ed.panel_lines.any(|l| l.starts_with("[exited with code 0"))
+        if self.run_kind == "prove" { self.read_proofs() }
+        if self.run_kind == "check" or self.run_kind == "verify" or self.run_kind == "test" {
+            let found = {}
+            for line in ed.panel_lines {
+                let d = diag_of(line, dirname(self.run_file))
+                if d != nil {
+                    let p = d.file
+                    if found.get(p) == nil { found[p] = [] }
+                    found[p].push(d)
+                }
+            }
+            for p in found.keys() { ed.diags[p] = found[p] }
+            if len(found) > 0 { self.bottom = "problems" }
+        }
+        self.run_kind = ""
+        # a native build that worked: run what it made
+        if ok and self._native_next != nil and os::is_file(self._native_next) {
+            let exe = self._native_next
+            self._native_next = nil
+            ed.panel_lines.push(f"$ {pretty_path(exe)}")
+            try { ed.run_proc = proc::start(exe, [], {"cwd": dirname(exe)}); ed.run_started = millis() } catch err { ed.panel_lines.push(f"couldn't start: {err}") }
+        }
+        self._native_next = nil
+    }
+
+    # `tulpa prove --json` output → the Proofs dock, and refuted obligations → problems
+    fn read_proofs(self) {
+        let ed = self.ed
+        let text = "\n".join(ed.panel_lines.filter(|l| not l.starts_with("$ ") and not l.starts_with("[exited")))
+        let i = text.find("[")
+        if i == nil or i < 0 { return }
+        let data = nil
+        try { data = json::decode(text[i..len(text)].strip()) } catch e { return }
+        self.proofs = []
+        let found = {}
+        for f in data {
+            for o in f.get("obligations", []) {
+                let item = {"file": f.file, "line": o.get("line", 0), "kind": o.get("kind", ""), "status": o.get("status", ""),
+                            "text": o.get("text", ""), "detail": o.get("detail", ""), "context": o.get("context", "")}
+                self.proofs.push(item)
+                if item.status == "refuted" {
+                    if found.get(f.file) == nil { found[f.file] = [] }
+                    found[f.file].push({"file": f.file, "line": max(1, item.line), "col": 1, "msg": f"refuted: {item.text} {item.detail}".strip()})
+                }
+            }
+        }
+        for p in found.keys() { ed.diags[p] = found[p] }
+        let n = len(self.proofs)
+        let proved = self.proofs.filter(|o| o.status == "proved").len()
+        ed.panel_lines.push(f"[{proved} of {n} obligations proved; the Proofs tab lists them]")
+        self.bottom = "proofs"
+        self.bottom_open = true
+    }
+    # ---- problems: every diagnostic the editor holds, file by file ----
+    fn problems(self) {
+        let out = []
+        let paths = self.ed.diags.keys()
+        paths.sort()
+        for p in paths {
+            for d in self.ed.diags[p] { out.push({"file": p, "line": d.line, "col": d.col, "msg": d.msg}) }
+        }
+        out
+    }
+
+    fn open_at(self, path, line, col) {
+        self.ed.open(path, line, col)
+        self.note_recent(path)
+        self.ed.focus = "editor"
+        self.focus = "editor"
+        self.centre = "editor"
+        self.sync_centre()
+    }
+
+    # ---- search ----
+    fn do_search(self) {
+        self.search_results = find_in_files(self.ed.root, self.search_q.text, self.search_case, self.search_glob.text)
+        self.search_scroll = 0.0
+        let n = len(self.search_results)
+        self.ed.say(if n == 0 { "No results" } else { f"{n} result{if n == 1 { '' } else { 's' }}" })
+    }
+
+    # ---- the terminal: a `tulpa repl` for expressions, `$ ...` for tulpa commands, `! ...` for programs
+    fn term_submit(self) {
+        let line = self.term_in.text
+        self.term_in.set("")
+        if line.strip() == "" { return }
+        self.history.push(line)
+        self.hist_i = -1
+        self.term_lines.push("› " + line)
+        self.term_scroll = 1000000000.0
+        let s = line.strip()
+        if s.starts_with("$") or s.starts_with("!") {
+            let rest = s[1..len(s)].strip()
+            let words = split_words(rest)
+            if len(words) == 0 { return }
+            let exe = if s.starts_with("$") { self.ed.tulpa_exe() } else { words[0] }
+            let args = if s.starts_with("$") { words } else { words[1..len(words)] }
+            try {
+                let r = proc::run(exe, args, {"cwd": self.ed.root, "timeout": 60, "merge_stderr": true})
+                for l in r.stdout.lines() { self.term_lines.push(l) }
+                if not r.ok { self.term_lines.push(f"[exit {r.code}]") }
+            } catch err { self.term_lines.push(f"couldn't run {exe}: {err}") }
+            return
+        }
+        if s == ":clear" { self.term_lines = []; return }
+        if self.repl == nil {
+            try {
+                self.repl = proc::start(self.ed.tulpa_exe(), ["repl"], {"cwd": self.ed.root, "interactive": true})
+            } catch err {
+                self.term_lines.push(f"couldn't start the Tulpa REPL: {err}")
+                return
+            }
+        }
+        try { self.repl.write(line + "\n") } catch err {
+            self.term_lines.push("[the REPL stopped; type again to restart it]")
+            self.repl = nil
+        }
+    }
+
+    fn poll_repl(self) {
+        if self.repl == nil { return false }
+        let got = false
+        try {
+            let out = self.repl.read()
+            let err = self.repl.read_stderr()
+            for chunk in [out, err] {
+                if chunk == nil or chunk == "" { continue }
+                got = true
+                let text = self._repl_tail + chunk
+                let parts = text.split("\n")
+                self._repl_tail = parts.pop()
+                for p in parts { self._term_add(p) }
+            }
+            # the prompt has no newline after it: show what came before it
+            if self._repl_tail.contains("tulpa> ") { self._term_add(self._repl_tail); self._repl_tail = "" }
+            if self.repl.poll() != nil { self.term_lines.push("[the REPL exited]"); self.repl = nil; got = true }
+        } catch e { }
+        if got { self.term_scroll = 1000000000.0 }
+        got
+    }
+
+    fn _term_add(self, line) {
+        let l = line.replace("tulpa> ", "").replace("\r", "")
+        if l.starts_with("Tulpa ") and l.contains("REPL") { return }
+        if l.strip() == "" { return }
+        self.term_lines.push(l)
+        if len(self.term_lines) > 3000 { self.term_lines = self.term_lines[1000..len(self.term_lines)] }
+    }
+
+    fn term_history(self, d) {
+        let n = len(self.history)
+        if n == 0 { return }
+        if self.hist_i < 0 { self.hist_i = n }
+        self.hist_i = clamp(self.hist_i + d, 0, n)
+        self.term_in.set(if self.hist_i >= n { "" } else { self.history[self.hist_i] })
+    }
+
+    # ---- the centre: a .vcd file shows as a waveform, and the Machines view as diagrams ----
+    fn sync_centre(self) {
+        let b = self.ed.buf()
+        if b.path != nil and b.path.ends_with(".vcd") {
+            if self.vcd == nil or self.vcd.path != b.path or self.vcd.version != b.version {
+                let data = parse_vcd(b.text())
+                self.vcd = {"path": b.path, "version": b.version, "data": data, "t0": 0, "t1": data.end,
+                            "cursor": nil, "top": 0}
+            }
+            if self.centre != "machines" { self.centre = "vcd" }
+        } elif self.centre == "vcd" {
+            self.centre = "editor"
+        }
+    }
+
+    fn show_machines(self) {
+        let b = self.ed.buf()
+        if b.path == nil or b.lang != "tulpa" { self.machines = {"path": b.path, "list": [], "error": "Open a saved Tulpa file to see its state machines."}; self.centre = "machines"; return }
+        if b.dirty() { self.ed.save(b) }
+        let r = nil
+        try { r = proc::run(self.ed.tulpa_exe(), ["graph", b.path], {"timeout": 20, "merge_stderr": true}) } catch err {
+            self.machines = {"path": b.path, "list": [], "error": f"Couldn't run tulpa graph: {err}"}
+            self.centre = "machines"
+            return
+        }
+        let list = parse_graph(r.stdout)
+        let error = if r.ok { if len(list) == 0 { f"{basename(b.path)} has no state machines." } else { nil } } else { r.stdout.strip() }
+        self.machines = {"path": b.path, "list": list, "error": error}
+        self.centre = "machines"
+    }
+
+    fn set_side(self, s) {
+        if self.side == s and self.side_open { self.side_open = false; return }
+        self.side = s
+        self.side_open = true
+        self.side_scroll = 0.0
+        if s == "search" { self.focus = "search" }
+        if s == "machines" { self.show_machines() }
+    }
+
+    fn toggle_bottom(self, which) {
+        if self.bottom_open and self.bottom == which { self.bottom_open = false; if self.focus == "terminal" { self.focus = "editor" }; return }
+        self.bottom = which
+        self.bottom_open = true
+        if which == "terminal" { self.focus = "terminal" }
+    }
+
+    # ---- keys ----
+    fn on_key(self, e) {
+        let ed = self.ed
+        let combo = combo_of(e)
+        if self.menu != "" or self.modal != "" {
+            if e.key == "Escape" { self.menu = ""; self.modal = "" }
+            return
+        }
+        let cmd = IDE_KEYS.get(combo)
+        if cmd != nil and ed.focus != "overlay" {
+            self.command(cmd)
+            return
+        }
+        if ed.focus != "overlay" {
+            for c in ide_commands(self) {
+                if c.run != nil and c.keys != "" and combo_key(c.keys) == combo and c.id != "quit" and not c.id.starts_with("sep") and _workbench_cmd(c.id) {
+                    if c.note != nil { ed.say(c.note, "error") } else { c.run() }
+                    return
+                }
+            }
+        }
+        if self.focus == "ai" and ed.focus != "overlay" {
+            if self.ai.settings_open {
+                let f = if self.focus_ai_field == "endpoint" { self.ai.endpoint_field } else { self.ai.key_field }
+                if e.key == "Enter" { self.ai.save_settings(); self.ai.refresh_models(ed.tulpa_exe(), self.ai_worker()); return }
+                if e.key == "Escape" { self.ai.settings_open = false; return }
+                if e.key == "Tab" { self.focus_ai_field = if self.focus_ai_field == "endpoint" { "key" } else { "endpoint" }; return }
+                f.key(e, ed.clip())
+                return
+            }
+            if e.key == "Enter" and not e.shift { self.ai_send(); return }
+            if e.key == "Escape" { if self.ai.busy() { self.ai.stop() } else { self.focus = "editor" }; return }
+            self.ai.input.key(e, ed.clip())
+            return
+        }
+        if self.focus == "search" or self.focus == "glob" {
+            let f = if self.focus == "search" { self.search_q } else { self.search_glob }
+            if e.key == "Enter" { self.do_search(); return }
+            if e.key == "Escape" { self.focus = "editor"; return }
+            if e.key == "Tab" { self.focus = if self.focus == "search" { "glob" } else { "search" }; return }
+            f.key(e, ed.clip())
+            return
+        }
+        if self.focus == "filter" {
+            if e.key == "Escape" or e.key == "Enter" { self.focus = "editor"; return }
+            self.con_filter.key(e, ed.clip())
+            return
+        }
+        if self.focus == "terminal" {
+            if e.key == "Enter" and e.ctrl { self.send_selection_to_repl(); return }
+            if e.key == "Enter" { self.term_submit(); return }
+            if e.key == "Escape" { self.focus = "editor"; return }
+            if e.key == "ArrowUp" { self.term_history(-1); return }
+            if e.key == "ArrowDown" { self.term_history(1); return }
+            self.term_in.key(e, ed.clip())
+            return
+        }
+        if self.centre == "welcome" and ed.focus != "overlay" and e.key != "Escape" and (e.text != nil and e.text != "") and not e.ctrl {
+            self.centre = "editor"
+        }
+        let had = ed.overlay
+        ed.on_key(e)
+        # the command palette: filter the full list by what is typed
+        let o = ed.overlay
+        if o != nil and o.get("all") != nil {
+            let q = o.field.text
+            let scored = []
+            for c in o.all {
+                let sc = fuzzy(q, c.label)
+                if sc != nil { scored.push([sc, c]) }
+            }
+            o["items"] = scored.sorted(|x| -x[0]).map(|x| x[1])
+            o["sel"] = clamp(o.sel, 0, max(0, len(o.items) - 1))
+        }
+        if had != nil and ed.overlay == nil and self.centre == "welcome" { self.centre = "editor" }
+        if ed.buf().path != nil and self.recent.get(0) != ed.buf().path { self.note_recent(ed.buf().path) }
+        self.sync_centre()
+    }
+
+    # Ctrl+Enter in the terminal sends the editor's selection (or the current line) to the REPL
+    fn send_selection_to_repl(self) {
+        let b = self.ed.buf()
+        let text = if b.has_sel() { b.sel_text() } else { b.lines[b.cur[0]] }
+        for line in text.split("\n") {
+            if line.strip() == "" { continue }
+            self.term_in.set(line)
+            self.term_submit()
+        }
+    }
+
+    fn command(self, id) {
+        let ed = self.ed
+        match id {
+            "side_explorer" => self.set_side("explorer"),
+            "side_search" => { self.side = "search"; self.side_open = true; self.focus = "search"; self.search_q.select_all() },
+            "side_run" => self.set_side("run"),
+            "side_machines" => { self.side = "machines"; self.side_open = true; self.show_machines() },
+            "toggle_side" => { self.side_open = not self.side_open },
+            "toggle_bottom" => { self.bottom_open = not self.bottom_open },
+            "terminal" => self.toggle_bottom("terminal"),
+            "problems" => self.toggle_bottom("problems"),
+            "run" => self.run_selected(),
+            "run_file" => self.run_current("run"),
+            "test" => self.run_current("test"),
+            "prove" => self.run_current("prove"),
+            "check" => self.run_current("check"),
+            "stop" => ed.stop_run(),
+            "editor" => { self.centre = "editor"; self.focus = "editor"; ed.focus = "editor" },
+            _ => {},
+        }
+    }
+
+    # gives the window the 128 px raven mark, where the window can show pictures
+    fn load_logo(self) {
+        self.logo_tried = true
+        let p = self.src_dir + "/../assets/ravide-mark-128.rgba.b64"
+        if self.app == nil or self.app.backend == nil or not os::is_file(p) { return }
+        try {
+            self.app.backend.put_image("ravide-mark", 128, 128, read_file(p).strip())
+            self.logo_ready = true
+        } catch e { }
+    }
+
+    fn tick(self, now) {
+        if not self.logo_tried { self.load_logo(); if self.logo_ready { return true } }
+        let was = self.ed.run_proc != nil
+        let changed = self.ed.tick(now)
+        if was and self.ed.run_proc == nil {
+            self.after_run()
+            changed = true
+        }
+        if self.poll_repl() { changed = true }
+        if self.ai.poll() { changed = true }
+        if self._ver_proc != nil {
+            try {
+                if self._ver_proc.poll() != nil {
+                    let v = (self._ver_proc.read() or "").strip()
+                    self.tulpa_version = v.replace("Tulpa ", "").replace("tulpa ", "").split(" ")[0]
+                    self._ver_proc = nil
+                    changed = true
+                }
+            } catch e { self._ver_proc = nil }
+        }
+        changed
+    }
+
+    fn request_quit(self) {
+        self.save_layout()
+        self.ai.stop()
+        if self.repl != nil { try { self.repl.terminate() } catch e { } }
+        self.ed.request_quit()
+    }
+}
+
+# commands the workbench answers itself before the editor sees the key
+fn _workbench_cmd(id) {
+    id in ["new_tulpa", "open_docs", "find_in_files", "goto_symbol", "palette", "dock_proofs", "ai_toggle", "ai_toggle2",
+           "ai_ask_sel", "native", "firmware", "fwvm", "verify"]
+}
+
+# the command list for the palette: every runnable command, with its key
+fn ide_commands_for_palette(ide) {
+    let out = []
+    for c in ide_commands(ide) {
+        if c.run == nil { continue }
+        let run = c.run
+        let note = c.note
+        out.push({"label": f"{c.menu}: {c.label}", "detail": if note != nil { note } else { c.keys },
+                  "run": || { if note != nil { ide.ed.say(note, "error") } else { run() } }})
+    }
+    out
+}
+
+# Workbench keys (the rest are Tulpa Edit's).
+const IDE_KEYS = {
+    "ctrl+shift+e": "side_explorer", "ctrl+shift+f": "side_search", "ctrl+shift+r": "side_run",
+    "ctrl+shift+m": "side_machines", "ctrl+b": "toggle_side", "ctrl+j": "toggle_bottom",
+    "ctrl+`": "terminal", "ctrl+shift+`": "terminal", "ctrl+shift+u": "problems",
+    "F5": "run", "ctrl+F5": "run_file", "ctrl+shift+t": "test", "ctrl+alt+p": "prove", "F7": "check",
+    "shift+F5": "stop",
+}
+
+# "file:line:col: message" (relative names are taken from `dir`) → {file, line, col, msg}
+fn diag_of(line, dir) {
+    let parts = line.split(":")
+    if len(parts) < 4 { return nil }
+    let ln = nil
+    let col = nil
+    try { ln = int(parts[1].strip()); col = int(parts[2].strip()) } catch err { return nil }
+    if ln == nil or col == nil { return nil }
+    let f = parts[0].strip()
+    if f == "" or f.contains(" ") { return nil }
+    if not f.starts_with("/") { f = join_path(dir, f) }
+    {"file": f, "line": ln, "col": col, "msg": ":".join(parts[3..len(parts)]).strip()}
+}
+
+# Words of a command line, with "quoted parts" kept whole.
+fn split_words(s) {
+    let out = []
+    let cur = ""
+    let q = false
+    let had = false
+    for c in s.chars() {
+        if c == "\"" { q = not q; had = true; continue }
+        if c == " " and not q {
+            if cur != "" or had { out.push(cur) }
+            cur = ""
+            had = false
+            continue
+        }
+        cur = cur + c
+    }
+    if cur != "" or had { out.push(cur) }
+    out
+}

@@ -1,0 +1,25 @@
+# Copies Tulpa Edit's editor core (tulpa-ui's editor/src) into src/edit, so .RAV IDE keeps the same
+# editor. Two changes are made on the way in: the window title's app name, and a "ravcmd" overlay
+# kind (a filterable list whose items run when picked), which .RAV IDE's palette and pickers use.
+#
+#   tulpa tools/sync-edit.rav [TULPA-UI-CHECKOUT]      (default ../../tulpa-ui, or TULPA_UI)
+
+let here = proc::cwd()
+let ui = if len(ARGS) > 0 { ARGS[0] } else { proc::env("TULPA_UI", here + "/../../tulpa-ui") }
+let src = ui + "/editor/src"
+if not os::is_dir(src) {
+    eprint(f"no Tulpa Edit at {src}: pass the tulpa-ui checkout")
+    exit(2)
+}
+let dst = here + "/src/edit"
+for f in ["buffer.rav", "editor.rav", "field.rav", "syntax.rav", "view.rav"] {
+    let text = read_file(src + "/" + f)
+    if f == "editor.rav" {
+        text = text.replace("— Tulpa Edit\")", "— .RAV IDE\")")
+        let confirm = "            \"confirm\" => { if item != nil { self.close_overlay(); item.run() } },"
+        text = text.replace(confirm, confirm + "\n            \"ravcmd\" => { if item != nil { self.close_overlay(); item.run() } },")
+    }
+    write_file(dst + "/" + f, text)
+    print(f"  {f}")
+}
+print(f"src/edit is in step with {src}")

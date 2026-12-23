@@ -1,0 +1,58 @@
+# The .RAV IDE look: a deep graphite workbench with a cyan accent (the circuit raven's eye) and
+# violet for Tulpa AI. The editor core keeps its own token colours; apply_editor_theme() gives it
+# the workbench's surfaces so the two read as one.
+
+const C = {
+    "bg": "#0a0d12",          # editor and canvas
+    "chrome": "#0d1118",      # menu bar, tool bar, status bar
+    "panel": "#0f141c",       # side bar, docks
+    "raised": "#151b25",      # cards, buttons, inputs
+    "raised2": "#1b2330",
+    "hover": "#182030",
+    "line": "#1c2431",        # hairlines
+    "line2": "#283244",
+    "text": "#dbe3ee",
+    "dim": "#8592a6",
+    "faint": "#4a5568",
+    "accent": "#22d3ee",      # cyan
+    "accent_bg": "#0b2a33",
+    "accent_soft": "#67e8f9",
+    "violet": "#a78bfa",
+    "violet_bg": "#211a3a",
+    "green": "#34d399",
+    "red": "#f87171",
+    "amber": "#fbbf24",
+    "sel": "#123441",
+}
+
+const MONO = "mono"
+
+fn apply_editor_theme(T) {
+    T["bg"] = C.bg
+    T["gutter"] = C.bg
+    T["panel"] = C.panel
+    T["bar"] = C.chrome
+    T["border"] = C.line
+    T["line"] = "#0f151d"
+    T["text"] = C.text
+    T["dim"] = C.dim
+    T["faint"] = C.faint
+    T["caret"] = C.accent
+    T["accent"] = C.accent
+    T["sel"] = "#16394a"
+    T["sel_dim"] = "#11262f"
+    T["tab_active"] = C.bg
+    T["tab"] = C.chrome
+    T["overlay"] = C.raised
+    T["overlay_sel"] = C.sel
+    T["gutter_cur"] = C.accent_soft
+    T["ok"] = C.green
+    T["error"] = C.red
+    T["warn"] = C.amber
+    T["kw"] = "#c084fc"
+    T["str"] = "#86efac"
+    T["num"] = "#fdba74"
+    T["comment"] = "#5b6b80"
+    T["fn"] = "#67e8f9"
+    T["type"] = "#7dd3fc"
+}

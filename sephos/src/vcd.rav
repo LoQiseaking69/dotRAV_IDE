@@ -1,0 +1,92 @@
+# Value Change Dump files (std/rtl writes them, as do Verilog simulators): the signals, and every
+# change of each, for the waveform viewer.
+
+# {timescale, signals: [{id, name, width}], changes: {id: [[time, value]]}, end}
+fn parse_vcd(text) {
+    let sigs = []
+    let changes = {}
+    let scope = []
+    let timescale = "1"
+    let t = 0
+    let end = 0
+    let in_defs = true
+    let words = []
+    for raw in text.lines() {
+        let line = raw.strip()
+        if line == "" { continue }
+        if in_defs {
+            for w in line.split(" ") { if w != "" { words.push(w) } }
+            # definitions come as "$keyword ... $end" commands, possibly over several lines
+            while len(words) > 0 {
+                let e = -1
+                for i, w in enumerate(words) { if w == "$end" { e = i; break } }
+                if e < 0 { break }
+                let cmd = words[0..e]
+                words = words[e + 1..len(words)]
+                if len(cmd) == 0 { continue }
+                let k = cmd[0]
+                if k == "$timescale" { timescale = " ".join(cmd[1..len(cmd)]) }
+                elif k == "$scope" and len(cmd) >= 3 { scope.push(cmd[2]) }
+                elif k == "$upscope" { if len(scope) > 0 { scope.pop() } }
+                elif k == "$var" and len(cmd) >= 5 {
+                    let name = ".".join(scope + [cmd[4]])
+                    if len(cmd) >= 6 and cmd[5].starts_with("[") { name = name + cmd[5] }
+                    let id = cmd[3]
+                    if changes.get(id) == nil {
+                        sigs.push({"id": id, "name": name, "width": int(cmd[2])})
+                        changes[id] = []
+                    }
+                }
+                elif k == "$enddefinitions" { in_defs = false; break }
+            }
+            continue
+        }
+        if line.starts_with("$") { continue }           # $dumpvars, $end and the like
+        let c = line[0]
+        if c == "#" {
+            try { t = int(line[1..len(line)]) } catch e { }
+            if t > end { end = t }
+        } elif c == "b" or c == "B" or c == "r" or c == "R" {
+            let sp = line.find(" ")
+            if sp > 0 {
+                let id = line[sp + 1..len(line)].strip()
+                let v = line[1..sp]
+                if changes.get(id) != nil { changes[id].push([t, v]) }
+            }
+        } elif c == "0" or c == "1" or c == "x" or c == "X" or c == "z" or c == "Z" {
+            let id = line[1..len(line)].strip()
+            if changes.get(id) != nil { changes[id].push([t, c.lower()]) }
+        }
+    }
+    {"timescale": timescale, "signals": sigs, "changes": changes, "end": max(end, 1)}
+}
+
+# A signal's value at time t ("x" before its first change).
+fn value_at(ch, t) {
+    let v = "x"
+    for c in ch {
+        if c[0] > t { break }
+        v = c[1]
+    }
+    v
+}
+
+# A bus value for display: binary digits as hex when they are all 0 or 1.
+fn show_value(v, width) {
+    if width <= 1 { return v }
+    for ch in v.chars() { if ch != "0" and ch != "1" { return v } }
+    let n = 0
+    for ch in v.chars() { n = n * 2 + (if ch == "1" { 1 } else { 0 }) }
+    if n < 10 { str(n) } else { "0x" + hex(n) }
+}
+
+fn hex(n) {
+    if n == 0 { return "0" }
+    let digits = "0123456789abcdef"
+    let s = ""
+    while n > 0 {
+        s = digits[n % 16] + s
+        n = n / 16
+    }
+    s
+}

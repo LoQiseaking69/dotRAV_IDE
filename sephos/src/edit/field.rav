@@ -1,0 +1,90 @@
+# A one-line text input (find, replace, file name, command palette), drawn with a Canvas.
+
+from "buffer" import is_word
+
+struct Field {
+    text: str = ""
+    cur: int = 0
+    anchor: int? = nil
+    placeholder: str = ""
+
+    fn set(self, t) { self.text = t; self.cur = len(t); self.anchor = nil }
+    fn select_all(self) { self.anchor = 0; self.cur = len(self.text) }
+    fn has_sel(self) { self.anchor != nil and self.anchor != self.cur }
+    fn sel(self) { if self.has_sel() { [min(self.anchor, self.cur), max(self.anchor, self.cur)] } else { [self.cur, self.cur] } }
+    fn sel_text(self) { let s = self.sel(); self.text[s[0]..s[1]] }
+
+    fn insert(self, t) {
+        let s = self.sel()
+        let clean = t.replace("\n", " ").replace("\r", "")
+        self.text = self.text[0..s[0]] + clean + self.text[s[1]..len(self.text)]
+        self.cur = s[0] + len(clean)
+        self.anchor = nil
+    }
+
+    fn _move(self, to, extend) {
+        if extend { if self.anchor == nil { self.anchor = self.cur } } else { self.anchor = nil }
+        self.cur = clamp(to, 0, len(self.text))
+    }
+    fn _word_left(self) {
+        let i = self.cur
+        while i > 0 and not is_word(self.text[i - 1]) { i -= 1 }
+        while i > 0 and is_word(self.text[i - 1]) { i -= 1 }
+        i
+    }
+    fn _word_right(self) {
+        let n = len(self.text)
+        let i = self.cur
+        while i < n and not is_word(self.text[i]) { i += 1 }
+        while i < n and is_word(self.text[i]) { i += 1 }
+        i
+    }
+
+    # Handles a key event. Returns true when it changed the text, false when it only moved,
+    # nil when the key isn't a field key. `clip` is {get, set} for the clipboard.
+    fn key(self, e, clip = nil) {
+        let k = e.key
+        let ctrl = e.ctrl or e.meta
+        if ctrl and k == "a" { self.select_all(); return false }
+        if ctrl and (k == "c" or k == "x") {
+            if self.has_sel() and clip != nil { clip.set(self.sel_text()) }
+            if k == "x" and self.has_sel() { self.insert(""); return true }
+            return false
+        }
+        if ctrl and k == "v" {
+            if clip != nil { self.insert(clip.get()) }
+            return true
+        }
+        match k {
+            "ArrowLeft" => { if not e.shift and self.has_sel() { self._move(self.sel()[0], false) } else { self._move(if ctrl { self._word_left() } else { self.cur - 1 }, e.shift) }; return false },
+            "ArrowRight" => { if not e.shift and self.has_sel() { self._move(self.sel()[1], false) } else { self._move(if ctrl { self._word_right() } else { self.cur + 1 }, e.shift) }; return false },
+            "Home" => { self._move(0, e.shift); return false },
+            "End" => { self._move(len(self.text), e.shift); return false },
+            "Backspace" => {
+                if not self.has_sel() {
+                    if self.cur == 0 { return false }
+                    self.anchor = if ctrl { self._word_left() } else { self.cur - 1 }
+                }
+                self.insert("")
+                return true
+            },
+            "Delete" => {
+                if not self.has_sel() {
+                    if self.cur >= len(self.text) { return false }
+                    self.anchor = if ctrl { self._word_right() } else { self.cur + 1 }
+                }
+                self.insert("")
+                return true
+            },
+            _ => {},
+        }
+        if e.text != nil and not ctrl and not e.alt {
+            self.insert(e.text)
+            return true
+        }
+        nil
+    }
+
+    # The column under x (from the text's left edge) for a monospace advance cw.
+    fn col_at(self, x, cw) { clamp(round(x / cw), 0, len(self.text)) }
+}

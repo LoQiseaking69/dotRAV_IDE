@@ -1,0 +1,485 @@
+# The editor's window, built from tulpa-ui components: a tab bar, the find bar, the explorer and
+# the text area (Canvases), the output panel and the status bar.
+
+import "tulpa-ui" as ui
+from "tulpa-ui" import Column, Row, Box, Text, Button, Canvas, Spacer, Style, rect_op, text_op
+from "buffer" import vcol, indent_of, is_word, TAB
+from "syntax" import lang_name
+from "editor" import basename, pretty_path, dirname, VERSION
+
+const T = {
+    "bg": "#0b0f15", "panel": "#0e131b", "bar": "#090c11", "border": "#1b2533",
+    "gutter": "#0b0f15", "gutter_fg": "#3d4a5c", "gutter_cur": "#c3d3e6",
+    "text": "#d4dfeb", "dim": "#6f8196", "faint": "#2a3546",
+    "line": "#111924", "sel": "#1d3b5f", "sel_dim": "#1a2a3d", "match": "#4a4116", "match_cur": "#8a6d12",
+    "occ": "#1f2d3d", "caret": "#7cc4ff", "accent": "#5aa9ff", "guide": "#18212d", "bracket": "#2e4a66",
+    "error": "#ff6b6b", "ok": "#7ee2a8", "warn": "#f2c14e",
+    "tab_active": "#0b0f15", "tab": "#090c11", "overlay": "#121a25", "overlay_sel": "#1d3350",
+    # tokens
+    "kw": "#c792ea", "str": "#a6da95", "num": "#f5a97f", "comment": "#5b6b80", "fn": "#82aaff",
+    "type": "#7dcfff", "builtin": "#e5c07b", "const": "#ff9e64", "macro": "#f7768e", "op": "#89ddff",
+    "punct": "#7f93aa", "key": "#7dcfff", "self": "#f7768e", "prop": "#b8c9dd",
+}
+
+const MONO = "mono"
+const LANG_DOT = {"tulpa": "#c792ea", "python": "#e5c07b", "rust": "#f5a97f", "javascript": "#e5c07b",
+    "c": "#82aaff", "shell": "#a6da95", "toml": "#7f93aa", "json": "#7dcfff", "markdown": "#d4dfeb", "text": "#6f8196"}
+
+fn _bar_button(label, on_click, active = false, key = nil) {
+    Button(label, on_click: on_click, key: key,
+           style: Style(padding: [3, 10], border_radius: 5, border_width: 1, font_size: 12,
+                        border_color: if active { T.accent } else { T.border },
+                        background: if active { "#16314f" } else { "#111824" }))
+}
+
+fn view(ed) {
+    ed.metrics()
+    Column([
+        tab_bar(ed),
+        if ed.find_open { find_bar(ed) } else { nil },
+        Row([
+            if ed.explorer_open {
+                Canvas(|b| draw_explorer(ed, b), key: "explorer", style: Style(width: 230),
+                       on_mouse: |e| ed.explorer_mouse(e), on_scroll: |e| ed.explorer_wheel(e))
+            } else { nil },
+            if ed.explorer_open { Box([], style: Style(width: 1, background: T.border)) } else { nil },
+            Canvas(|b| draw_editor(ed, b), key: "text", style: Style(grow: 1),
+                   on_mouse: |e| ed.editor_mouse(e), on_scroll: |e| ed.editor_scroll(e)),
+        ], style: Style(grow: 1, align: "stretch")),
+        if ed.panel_open { panel(ed) } else { nil },
+        status_bar(ed),
+    ], style: Style(background: T.bg, color: T.text))
+}
+
+fn tab_bar(ed) {
+    let tabs = []
+    for i, b in enumerate(ed.buffers) {
+        let active = i == ed.active
+        let idx = i
+        tabs.push(Box([
+            Box([], style: Style(width: 7, height: 7, border_radius: 4, background: LANG_DOT.get(b.lang, T.dim))),
+            Text(b.name, style: Style(font_size: 13, color: if active { T.text } else { T.dim })),
+            Text(if b.dirty() { "●" } else { "×" }, key: f"close-{i}",
+                 on_click: |e| ed.close_tab(idx),
+                 style: Style(font_size: 13, color: if b.dirty() { T.warn } else { T.faint }, padding: [0, 2])),
+        ], key: f"tab-{i}", on_click: |e| { ed.active = idx; ed.focus = "editor"; ed.update_title() },
+           style: Style(direction: "row", align: "center", gap: 8, padding: [0, 12], height: 34,
+                        background: if active { T.tab_active } else { T.tab },
+                        border_width: if active { 0 } else { 0 })))
+    }
+    Row([
+        Row(tabs, style: Style(gap: 1, align: "stretch", shrink: 1)),
+        Spacer(),
+        Row([
+            _bar_button("Open", |e| ed.open_dialog()),
+            _bar_button("Save", |e| ed.save()),
+            _bar_button("Find", |e| ed.open_find(), ed.find_open),
+            _bar_button(if ed.run_proc != nil { "■ Stop" } else { "▶ Run" },
+                        |e| { if ed.run_proc != nil { ed.stop_run() } else { ed.run_file() } }, ed.run_proc != nil, "run"),
+            _bar_button("⌘", |e| ed.command_palette()),
+        ], style: Style(gap: 6, padding: [0, 10])),
+    ], style: Style(height: 34, background: T.bar, align: "stretch"))
+}
+
+fn find_bar(ed) {
+    let b = ed.buf()
+    let n = match_count(ed)
+    let label = if ed.find_q.text == "" { "" } else { if n == 0 { "No results" } else { f"{n} {if n == 1 { 'match' } else { 'matches' }}" } }
+    let field = |f, which, w| Canvas(|bx| field_ops(ed, f, bx, ed.focus == which), key: f"field-{which}",
+                                     style: Style(width: w, height: 26),
+                                     on_mouse: |e| { if e.type == "mousedown" { ed.focus = which; f.cur = f.col_at(e.x - e.box[0] - 8, ed.cw); f.anchor = nil } })
+    Column([
+        Row([
+            Text("Find", style: Style(font_size: 12, color: T.dim, width: 56)),
+            field(ed.find_q, "find", 280),
+            _bar_button("Aa", |e| { ed.find_case = not ed.find_case }, ed.find_case),
+            _bar_button("↑", |e| ed.find_next(true)),
+            _bar_button("↓", |e| ed.find_next()),
+            Text(label, style: Style(font_size: 12, color: if n == 0 and ed.find_q.text != "" { T.error } else { T.dim })),
+            Spacer(),
+            _bar_button(if ed.replace_open { "Hide replace" } else { "Replace…" }, |e| { ed.replace_open = not ed.replace_open; if ed.replace_open { ed.focus = "replace" } }),
+            _bar_button("✕", |e| ed.close_find()),
+        ], style: Style(gap: 8, padding: [6, 10])),
+        if ed.replace_open {
+            Row([
+                Text("Replace", style: Style(font_size: 12, color: T.dim, width: 56)),
+                field(ed.find_r, "replace", 280),
+                _bar_button("Replace", |e| ed.replace_one()),
+                _bar_button("All", |e| ed.replace_all()),
+                Text("Enter replaces · Ctrl+Enter replaces all · Tab switches fields", style: Style(font_size: 11, color: T.faint)),
+            ], style: Style(gap: 8, padding: [0, 10, 6, 10]))
+        } else { nil },
+    ], style: Style(background: T.panel, border_width: 0))
+}
+
+# Matches of the find text in the active buffer, cached per buffer version.
+fn match_count(ed) {
+    let b = ed.buf()
+    let k = f"{ed.active}|{b.version}|{ed.find_case}|{ed.find_q.text}"
+    if ed.get_cache("count_key") == k { return ed.get_cache("count") }
+    let n = b.count_matches(ed.find_q.text, ed.find_case)
+    ed.set_cache("count_key", k)
+    ed.set_cache("count", n)
+    n
+}
+
+fn panel(ed) {
+    Column([
+        Row([
+            Text(ed.panel_title, style: Style(font_size: 12, color: T.dim)),
+            if ed.run_proc != nil { Text("running", style: Style(font_size: 11, color: T.ok)) } else { nil },
+            Spacer(),
+            if ed.run_proc != nil { _bar_button("Stop", |e| ed.stop_run()) } else { _bar_button("Run again", |e| ed.run_file()) },
+            _bar_button("Clear", |e| { ed.panel_lines = [] }),
+            _bar_button("✕", |e| { ed.panel_open = false }),
+        ], style: Style(gap: 8, padding: [4, 10], background: T.panel)),
+        Canvas(|b| draw_panel(ed, b), key: "panel", style: Style(height: 190),
+               on_mouse: |e| ed.panel_mouse(e), on_scroll: |e| ed.panel_wheel(e)),
+    ], style: Style(border_width: 0))
+}
+
+fn status_bar(ed) {
+    let b = ed.buf()
+    let pos = f"Ln {b.cur[0] + 1}, Col {vcol(b.lines[b.cur[0]], b.cur[1]) + 1}"
+    let sel = ""
+    if b.has_sel() {
+        let s = b.sel()
+        let chars = len(b.sel_text())
+        let lines = s[1][0] - s[0][0] + 1
+        sel = if lines > 1 { f"{chars} selected · {lines} lines" } else { f"{chars} selected" }
+    }
+    let left = if ed.message != "" { ed.message } else { if b.path != nil { pretty_path(b.path) } else { "Not saved yet" } }
+    let color = if ed.message != "" and ed.message_kind == "error" { T.error } else { if ed.message != "" { T.text } else { T.dim } }
+    let diags = ed.diags.get(b.path or "", [])
+    Row([
+        if len(diags) > 0 { Text(f"● {len(diags)}", style: Style(font_size: 12, color: T.error)) } else { nil },
+        Text(left, style: Style(font_size: 12, color: color)),
+        Spacer(),
+        Text(sel, style: Style(font_size: 12, color: T.dim)),
+        Text(pos, style: Style(font_size: 12, color: T.dim)),
+        Text(f"Spaces: {ed.tab_width}", style: Style(font_size: 12, color: T.dim)),
+        Text(if b.crlf { "CRLF" } else { "LF" }, style: Style(font_size: 12, color: T.dim)),
+        Text("UTF-8", style: Style(font_size: 12, color: T.dim)),
+        Text(lang_name(b.lang), style: Style(font_size: 12, color: T.accent)),
+    ], style: Style(height: 24, gap: 18, padding: [0, 12], background: T.bar))
+}
+
+# ---- the text area ----
+
+# [start, end, kind] segments covering the whole line (kind nil = plain text).
+fn segments(line, toks) {
+    let out = []
+    let at = 0
+    for t in toks {
+        if t[0] > at { out.push([at, t[0], nil]) }
+        if t[1] > t[0] { out.push([max(t[0], at), t[1], t[2]]) }
+        at = max(at, t[1])
+    }
+    if at < len(line) { out.push([at, len(line), nil]) }
+    out
+}
+
+fn expand_tabs(line) {
+    if not line.contains("\t") { return line }
+    let out = ""
+    let v = 0
+    for ch in line.chars() {
+        if ch == "\t" { let n = (v / TAB + 1) * TAB - v; out = out + " " * n; v += n } else { out = out + ch; v += 1 }
+    }
+    out
+}
+
+fn draw_editor(ed, box) {
+    ed.view_box = [box.x, box.y, box.w, box.h]
+    let cw = ed.cw
+    let lh = ed.lh
+    let fs = ed.font_size
+    let b = ed.buf()
+    let ops = [rect_op(box.x, box.y, box.w, box.h, fill: T.bg)]
+    let gw = ed.gutter_w()
+    let tx = box.x + gw
+    let tw = box.w - gw - 12
+    let sl = b.scroll_left
+    let first = floor(b.scroll_top)
+    let y0 = box.y - (b.scroll_top - first) * lh
+    let last = min(b.line_count() - 1, first + ceil(box.h / lh) + 1)
+    let has = b.has_sel()
+    let sel = b.sel()
+    let q = if ed.find_open { ed.find_q.text } else { "" }
+    let occ = nil
+    if has and sel[0][0] == sel[1][0] {
+        let t = b.sel_text()
+        if len(t) >= 2 and len(t) <= 60 and t.chars().all(|c| is_word(c)) { occ = t }
+    }
+    let diag_lines = {}
+    for d in ed.diags.get(b.path or "", []) { diag_lines[str(d.line - 1)] = d }
+    let pair = if not has { b.bracket_pair() } else { nil }
+    let bg_ops = []
+    let text_ops = []
+    let gutter_ops = []
+    let prev_ind = 0
+    for l in first..=last {
+        let y = y0 + (l - first) * lh
+        let line = b.lines[l]
+        let shown = expand_tabs(line)
+        if l == b.cur[0] and not has {
+            bg_ops.push(rect_op(box.x, y, box.w, lh, fill: T.line))
+        }
+        # selection
+        if has and l >= sel[0][0] and l <= sel[1][0] {
+            let a = if l == sel[0][0] { vcol(line, sel[0][1]) } else { 0 }
+            let e = if l == sel[1][0] { vcol(line, sel[1][1]) } else { len(shown) + 1 }
+            if e > a { bg_ops.push(rect_op(tx + a * cw - sl, y, (e - a) * cw, lh, fill: if ed.focus == "editor" { T.sel } else { T.sel_dim })) }
+        }
+        # find matches and occurrences of the selected word
+        if q != "" {
+            for m in b.matches_in_line(l, q, ed.find_case) {
+                let cur = has and sel[0][0] == l and sel[0][1] == m[0] and sel[1][1] == m[1]
+                bg_ops.push(rect_op(tx + vcol(line, m[0]) * cw - sl, y + 1, (vcol(line, m[1]) - vcol(line, m[0])) * cw, lh - 2,
+                                    fill: if cur { T.match_cur } else { T.match }, radius: 2))
+            }
+        } elif occ != nil {
+            for m in b.matches_in_line(l, occ, true) {
+                let mine = sel[0][0] == l and sel[0][1] == m[0]
+                let before = m[0] == 0 or not is_word(line[m[0] - 1])
+                let after = m[1] >= len(line) or not is_word(line[m[1]])
+                if not mine and before and after {
+                    bg_ops.push(rect_op(tx + vcol(line, m[0]) * cw - sl, y + 1, (m[1] - m[0]) * cw, lh - 2, fill: T.occ, radius: 2))
+                }
+            }
+        }
+        # indent guides (blank lines continue the one above)
+        let ind = if line.strip() == "" { prev_ind } else { vcol(line, len(indent_of(line))) }
+        prev_ind = ind
+        let k = TAB
+        while k < ind + 1 and k <= ind {
+            bg_ops.push(rect_op(tx + (k - TAB) * cw - sl + 1, y, 1, lh, fill: T.guide))
+            k += TAB
+        }
+        # syntax-coloured text, one op per run, only the visible part
+        if len(line) > 0 {
+            let toks = b.hl.tokens(b, l)
+            for s in segments(line, toks) {
+                let va = vcol(line, s[0])
+                let vb = vcol(line, s[1])
+                let x = tx + va * cw - sl
+                if x > tx + tw or x + (vb - va) * cw < tx { continue }
+                let piece = shown[va..vb]
+                if piece.strip() == "" { continue }
+                let color = if s[2] == nil { T.text } else { T.get(s[2], T.text) }
+                text_ops.push({"op": "text", "x": x, "y": y, "w": (vb - va) * cw + cw, "h": lh, "text": piece,
+                               "size": float(fs), "family": MONO, "color": color,
+                               "weight": if s[2] == "kw" { "bold" } else { "normal" }})
+            }
+        }
+        # diagnostics: a wavy-ish underline and a dot in the gutter
+        let d = diag_lines.get(str(l))
+        if d != nil {
+            let dx = tx + vcol(line, max(0, d.col - 1)) * cw - sl
+            let dw = max(cw * 2, (len(shown) - max(0, d.col - 1)) * cw)
+            bg_ops.push(rect_op(dx, y + lh - 3, dw, 2, fill: T.error))
+            gutter_ops.push(rect_op(box.x + 5, y + lh / 2 - 3, 6, 6, fill: T.error, radius: 3))
+        }
+        let num_color = if l == b.cur[0] { T.gutter_cur } else { T.gutter_fg }
+        gutter_ops.push({"op": "text", "x": box.x, "y": y, "w": gw - cw * 1.5, "h": lh, "text": str(l + 1),
+                         "size": float(fs), "family": MONO, "color": num_color, "align": "right"})
+    }
+    # bracket pair
+    if pair != nil {
+        for p in pair {
+            if p[0] >= first and p[0] <= last {
+                let line = b.lines[p[0]]
+                bg_ops.push(rect_op(tx + vcol(line, p[1]) * cw - sl, y0 + (p[0] - first) * lh + 1, cw, lh - 2,
+                                    fill: T.bracket, radius: 2))
+            }
+        }
+    }
+    ops.extend([{"op": "clip", "x": tx - 2, "y": box.y, "w": tw + 2, "h": box.h}])
+    ops.extend(bg_ops)
+    ops.extend(text_ops)
+    # caret
+    let c = b.cur
+    if c[0] >= first and c[0] <= last and (ed.focus == "editor" or ed.focus == "overlay") {
+        let cx = tx + vcol(b.lines[c[0]], c[1]) * cw - sl
+        let cy = y0 + (c[0] - first) * lh
+        if ed.caret_on or ed.focus != "editor" {
+            ops.push(rect_op(cx - 1, cy + 2, 2, lh - 4, fill: if ed.focus == "editor" { T.caret } else { T.dim }))
+        }
+    }
+    ops.push({"op": "unclip"})
+    # gutter
+    ops.push(rect_op(box.x, box.y, gw - cw, box.h, fill: T.gutter))
+    ops.extend(gutter_ops)
+    if sl > 0 { ops.push(rect_op(tx - 3, box.y, 3, box.h, fill: "#00000055")) }
+    # scrollbar: thumb, find matches and errors as ticks
+    let total = b.line_count() + ed.visible_lines() - 1
+    if total > ed.visible_lines() {
+        let sx = box.x + box.w - 10
+        let th = max(28.0, box.h * ed.visible_lines() / total)
+        let ty = box.y + (box.h - th) * b.scroll_top / max(1.0, float(b.line_count() - 1))
+        ops.push(rect_op(sx, box.y, 10, box.h, fill: "#0d1219"))
+        ops.push(rect_op(sx + 2, ty, 6, th, fill: if ed.dragging != nil and ed.dragging.what == "scrollbar" { "#3b4d63" } else { "#263345" }, radius: 3))
+        for d in ed.diags.get(b.path or "", []) {
+            ops.push(rect_op(sx, box.y + box.h * (d.line - 1) / total, 10, 3, fill: T.error))
+        }
+        let cy = box.y + box.h * c[0] / total
+        ops.push(rect_op(sx, cy, 10, 2, fill: T.caret))
+    }
+    # welcome text in an empty, untitled editor
+    if len(ed.buffers) == 1 and b.path == nil and b.line_count() == 1 and b.lines[0] == "" and ed.overlay == nil {
+        ops.extend(welcome(ed, box, tx))
+    }
+    if ed.overlay != nil { ops.extend(draw_overlay(ed, box)) }
+    ops
+}
+
+fn welcome(ed, box, tx) {
+    let x = tx + 40
+    let y = box.y + box.h * 0.22
+    let rows = [
+        ["Tulpa Edit", "", 26, T.text],
+        [f"version {VERSION} · written in Tulpa on tulpa-ui", "", 13, T.dim],
+        ["", "", 13, T.dim],
+        ["Command palette", "Ctrl+Shift+P", 14, T.text],
+        ["Go to file", "Ctrl+P", 14, T.text],
+        ["Open file or folder", "Ctrl+O", 14, T.text],
+        ["New file", "Ctrl+N", 14, T.text],
+        ["Find / replace", "Ctrl+F / Ctrl+H", 14, T.text],
+        ["Run a .rav file", "F5", 14, T.text],
+        ["Toggle explorer", "Ctrl+B", 14, T.text],
+    ]
+    let out = []
+    let i = 0
+    for r in rows {
+        let h = if r[2] > 20 { 40 } else { 26 }
+        out.push(text_op(x, y, 300, h, r[0], color: r[3], size: r[2], weight: if r[2] > 20 { "bold" } else { nil }))
+        if r[1] != "" { out.push(text_op(x + 220, y, 200, h, r[1], color: T.accent, size: 13, family: MONO)) }
+        y += h
+    }
+    out
+}
+
+# A one-line input: background, selection, text, caret.
+fn field_ops(ed, f, box, focused) {
+    let cw = ed.measure_small()
+    let fs = 13
+    let pad = 8
+    let off = max(0.0, (f.cur + 2) * cw - (box.w - pad * 2))
+    let ops = [rect_op(box.x, box.y, box.w, box.h, fill: "#0a0e14", radius: 5, border_width: 1,
+                       border_color: if focused { T.accent } else { T.border })]
+    let x0 = box.x + pad - off
+    if f.has_sel() {
+        let s = f.sel()
+        ops.push(rect_op(x0 + s[0] * cw, box.y + 4, (s[1] - s[0]) * cw, box.h - 8, fill: T.sel))
+    }
+    if f.text == "" {
+        ops.push(text_op(box.x + pad, box.y, box.w - pad, box.h, f.placeholder, color: T.faint, size: fs, family: MONO))
+    } else {
+        ops.push(text_op(x0, box.y, f.text.len() * cw + cw, box.h, f.text, color: T.text, size: fs, family: MONO))
+    }
+    if focused and ed.caret_on {
+        ops.push(rect_op(x0 + f.cur * cw - 1, box.y + 5, 2, box.h - 10, fill: T.caret))
+    }
+    ops
+}
+
+fn draw_overlay(ed, box) {
+    let o = ed.overlay
+    let cw = ed.measure_small()
+    let w = min(680.0, box.w - 40)
+    let x = box.x + (box.w - w) / 2
+    let y = box.y + 12
+    let row_h = 28.0
+    let max_rows = clamp(floor((box.h - 120) / row_h), 3, 12)
+    let n = len(o.items)
+    let rows = min(n, max_rows)
+    let first = clamp(o.sel - max_rows + 1, 0, max(0, n - max_rows))
+    if o.sel < first { first = o.sel }
+    let has_field = o.kind != "confirm"
+    let head = 28.0 + (if has_field { 40.0 } else { 0.0 })
+    let h = head + rows * row_h + 10 + (if n == 0 and has_field and o.kind != "goto" { row_h } else { 0.0 })
+    o["geom"] = {"x": x, "y": y, "w": w, "h": h, "list_y": y + head, "row_h": row_h, "first": first}
+    let ops = [
+        rect_op(x - 3, y - 1, w + 6, h + 6, fill: "#00000066", radius: 10),
+        rect_op(x, y, w, h, fill: T.overlay, radius: 8, border_width: 1, border_color: "#263449"),
+        text_op(x + 14, y + 4, w - 28, 22, o.title, color: if o.kind == "confirm" { T.warn } else { T.dim }, size: 12),
+    ]
+    if has_field {
+        let fb = {"x": x + 10, "y": y + 28, "w": w - 20, "h": 32}
+        ops.extend(field_ops(ed, o.field, fb, true))
+    }
+    if n == 0 and has_field and o.kind != "goto" {
+        ops.push(text_op(x + 16, y + head, w - 32, row_h, if o.kind == "palette" { "No matching command" } else { "No matches · Enter opens the typed path" },
+                         color: T.faint, size: 13))
+    }
+    for k in 0..rows {
+        let i = first + k
+        let it = o.items[i]
+        let ry = y + head + k * row_h
+        if i == o.sel { ops.push(rect_op(x + 6, ry, w - 12, row_h, fill: T.overlay_sel, radius: 5)) }
+        let label = it.label
+        ops.push(text_op(x + 16, ry, w * 0.55, row_h, label, color: T.text, size: 13,
+                         weight: if o.kind == "confirm" and i == o.sel { "bold" } else { nil }))
+        let detail = it.get("detail", "")
+        let keys = it.get("keys", "")
+        if keys != "" {
+            ops.push(text_op(x + w - 200, ry, 184, row_h, keys, color: T.accent, size: 12, family: MONO, align: "right"))
+        } elif detail != "" and detail != label {
+            ops.push(text_op(x + 16 + len(label) * cw * 0.95 + 16, ry, w * 0.5, row_h, detail, color: T.dim, size: 12))
+        }
+    }
+    ops
+}
+
+# ---- explorer and panel ----
+fn draw_explorer(ed, box) {
+    ed.explorer_box = [box.x, box.y, box.w, box.h]
+    let rows = ed.explorer_rows()
+    let rh = 24.0
+    let ops = [rect_op(box.x, box.y, box.w, box.h, fill: T.panel)]
+    let active = ed.buf().path
+    let first = max(0, floor(ed.explorer_scroll / rh))
+    let vis = ceil(box.h / rh) + 1
+    for i in first..min(len(rows), first + vis) {
+        let r = rows[i]
+        let y = box.y + 4 + i * rh - ed.explorer_scroll
+        let x = box.x + 10 + r.depth * 14
+        if r.path == active { ops.push(rect_op(box.x, y, box.w, rh, fill: "#16263a")) }
+        if r.get("root") == true {
+            ops.push(text_op(box.x + 10, y, box.w - 20, rh, basename(r.path).upper(), color: T.dim, size: 11, weight: "bold"))
+            continue
+        }
+        if r.dir {
+            let open = ed.expanded.get(r.path, false)
+            ops.push(text_op(x, y, 14, rh, if open { "▾" } else { "▸" }, color: T.dim, size: 12))
+            ops.push(text_op(x + 14, y, box.w - x - 14, rh, r.name, color: T.text, size: 13))
+        } else {
+            let lang = ed.lang_of(r.path)
+            ops.push(rect_op(x + 4, y + rh / 2 - 3, 6, 6, radius: 3, fill: LANG_DOT.get(lang, T.dim)))
+            let dirty = ed.buffers.any(|b| b.path == r.path and b.dirty())
+            ops.push(text_op(x + 16, y, box.w - x - 16, rh, r.name + (if dirty { "  ●" } else { "" }),
+                             color: if r.path == active { T.text } else { "#aebccc" }, size: 13))
+        }
+    }
+    ops
+}
+
+fn draw_panel(ed, box) {
+    ed.panel_box = [box.x, box.y, box.w, box.h]
+    let lh = 18.0
+    let ops = [rect_op(box.x, box.y, box.w, box.h, fill: "#080b10")]
+    let first = ed._panel_first()
+    let vis = floor((box.h - 8) / lh)
+    for k in 0..vis {
+        let i = first + k
+        if i >= len(ed.panel_lines) { break }
+        let line = ed.panel_lines[i]
+        let color = T.text
+        if line.starts_with("$ ") { color = T.accent }
+        elif line.starts_with("[exited with code 0") { color = T.ok }
+        elif line.starts_with("[") { color = T.warn }
+        elif line.contains("error") { color = T.error }
+        ops.push(text_op(box.x + 10, box.y + 4 + k * lh, box.w - 20, lh, line, color: color, size: 12, family: MONO))
+    }
+    ops
+}

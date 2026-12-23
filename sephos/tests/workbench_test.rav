@@ -1,0 +1,195 @@
+# The .RAV IDE workbench: menus, the command palette, Welcome, the outline, proofs, layout, Tulpa AI.
+import "tulpa-ui" as ui
+from "../src/app" import make_ide
+from "../src/commands" import ide_commands, menu_items, MENUS
+
+fn tmpdir() {
+    let d = f"/tmp/ravide-wb-{proc::pid()}-{crypto::random_hex(4)}"
+    os::mkdir(d)
+    d
+}
+
+fn start(args, home) {
+    let made = make_ide(args, 1280, 800, home)
+    let rec = ui.Recorder(width: 1280, height: 800)
+    made[1].backend = rec
+    rec.open("t", 1280, 800)
+    made[1].render()
+    [made[0], made[1], rec]
+}
+
+fn run(t, f) { f(t[2]); t[1].step() }
+fn has_text(t, s) { t[2].texts().any(|x| x.contains(s)) }
+
+fn wait_for(t, cond) {
+    let n = 0
+    while not cond() and n < 400 {
+        t[0].tick(millis())
+        time::sleep(0.05)
+        n += 1
+    }
+    t[1].render()
+}
+
+define_test!(welcome_lists_the_projects_in_documents, {
+    let home = tmpdir()
+    os::mkdir(f"{home}/Documents")
+    os::mkdir(f"{home}/Documents/rover")
+    write_file(f"{home}/Documents/rover/ravide.json", json::encode({"name": "Rover lab", "description": "A rover with a planner",
+        "run_configurations": [{"name": "Drive", "kind": "run", "file": "main.rav"}]}))
+    write_file(f"{home}/Documents/rover/main.rav", "print(1)\n")
+    let t = start([], home)
+    let ide = t[0]
+    assert_eq!(ide.centre, "welcome")
+    assert has_text(t, ".RAV IDE")
+    assert has_text(t, "Rover lab")
+    assert has_text(t, "1 run targets")
+    ide.open_folder(f"{home}/Documents/rover")
+    t[1].render()
+    assert_eq!(ide.ed.buf().name, "main.rav")
+    assert_eq!(ide.centre, "editor")
+    assert_eq!(ide.configs()[0].name, "Drive")
+    os::remove_tree(home)
+})
+
+define_test!(every_menu_has_its_commands_and_the_menu_runs_one, {
+    let home = tmpdir()
+    write_file(f"{home}/main.rav", "fn f() { }\n")
+    let t = start([f"{home}/main.rav"], home)
+    let ide = t[0]
+    for m in MENUS { assert len(menu_items(ide, m)) > 0 }
+    ide.menu = "View"
+    t[1].render()
+    assert has_text(t, "Toggle Bottom Panel")
+    assert has_text(t, "Ctrl+J")
+    # pick "Tulpa Terminal" from the menu
+    for c in menu_items(ide, "View") { if c.id == "terminal" { ide.menu = ""; c.run() } }
+    t[1].render()
+    assert ide.bottom_open
+    assert_eq!(ide.bottom, "terminal")
+    run(t, |r| r.key("Escape"))
+    os::remove_tree(home)
+})
+
+define_test!(the_command_palette_filters_and_runs, {
+    let home = tmpdir()
+    write_file(f"{home}/main.rav", "fn f() { }\n")
+    let t = start([f"{home}/main.rav"], home)
+    let ide = t[0]
+    run(t, |r| r.key("p", ctrl: true, shift: true))
+    assert ide.ed.overlay != nil
+    run(t, |r| r.type_text("about"))
+    let items = ide.ed.overlay.items
+    assert items[0].label.contains("About")
+    run(t, |r| r.key("Enter"))
+    assert_eq!(ide.modal, "about")
+    run(t, |r| r.key("Escape"))
+    assert_eq!(ide.modal, "")
+    os::remove_tree(home)
+})
+
+define_test!(the_outline_and_go_to_symbol_follow_the_file, {
+    let home = tmpdir()
+    write_file(f"{home}/bot.rav", "const DT = 0.01\n\nmachine Door {\n    state Shut { on open => Open }\n    state Open { on close => Shut }\n}\n\nfn tick() {\n    print(1)\n}\n")
+    let t = start([f"{home}/bot.rav"], home)
+    let ide = t[0]
+    assert has_text(t, "OUTLINE")
+    assert has_text(t, "Door")
+    assert has_text(t, "Shut")
+    assert has_text(t, "tick")
+    ide.goto_symbol()
+    let items = ide.ed.overlay.items
+    assert_eq!(len(items), 5)
+    items[4].run()
+    ide.ed.close_overlay()
+    assert_eq!(ide.ed.buf().cur[0], 7)
+    t[1].render()
+    assert has_text(t, "fn tick")             # the breadcrumb names the symbol
+    os::remove_tree(home)
+})
+
+define_test!(prove_fills_the_proofs_dock, {
+    let home = tmpdir()
+    write_file(f"{home}/c.rav", "fn half(x: int) -> int\n    require x >= 0\n    ensure result >= 0\n{\n    x / 2\n}\nprint(half(4))\n")
+    let t = start([f"{home}/c.rav"], home)
+    let ide = t[0]
+    run(t, |r| r.key("p", ctrl: true, alt: true))
+    wait_for(t, || ide.ed.run_proc == nil)
+    assert len(ide.proofs) >= 1
+    assert_eq!(ide.bottom, "proofs")
+    assert has_text(t, "Proofs")
+    os::remove_tree(home)
+})
+
+define_test!(the_layout_is_kept_between_sessions, {
+    let home = tmpdir()
+    write_file(f"{home}/main.rav", "print(1)\n")
+    let t = start([f"{home}/main.rav"], home)
+    let ide = t[0]
+    ide.side_w = 333.0
+    ide.bottom_open = true
+    ide.ai.open = true
+    ide.request_quit()
+    let t2 = start([f"{home}/main.rav"], home)
+    assert_eq!(t2[0].side_w, 333.0)
+    assert t2[0].bottom_open
+    assert t2[0].ai.open
+    assert t2[0].recent.any(|f| f.ends_with("main.rav"))
+    t2[0].reset_layout()
+    assert_eq!(t2[0].side_w, 272.0)
+    os::remove_tree(home)
+})
+
+define_test!(native_runs_explain_when_there_is_no_compiler, {
+    let home = tmpdir()
+    write_file(f"{home}/main.rav", "print(1)\n")
+    let t = start([f"{home}/main.rav"], home)
+    let ide = t[0]
+    ide._native = "Needs clang (the native compiler), which isn't on SephOS yet"
+    ide.run_current("native")
+    assert ide.ed.run_proc == nil
+    assert ide.ed.message.contains("clang")
+    os::remove_tree(home)
+})
+
+# Tulpa AI against a stand-in server on this machine (TULPA_AI_TEST_ENDPOINT), with a test key
+define_test!(tulpa_ai_chat_sends_context_and_shows_the_answer, {
+    let ep = proc::env("TULPA_AI_TEST_ENDPOINT", "")
+    if ep == "" { print("  (skipped: set TULPA_AI_TEST_ENDPOINT to a stand-in server)"); return }
+    let home = tmpdir()
+    write_file(f"{home}/main.rav", "let speed = 3\n")
+    let t = start([f"{home}/main.rav"], home)
+    let ide = t[0]
+    ide.ai.endpoint = ep
+    ide.ai.key = "tlp_test123"
+    run(t, |r| r.key("b", ctrl: true, alt: true))
+    assert ide.ai.open
+    assert_eq!(ide.focus, "ai")
+    run(t, |r| { r.type_text("write add"); r.key("Enter") })
+    assert ide.ai.busy()
+    wait_for(t, || not ide.ai.busy())
+    let last = ide.ai.items[-1]
+    assert_eq!(last.role, "assistant")
+    assert last.text.contains("fn add")
+    assert last.text.contains("You asked: write add")
+    # the open file went with the question
+    assert ide.ai.history[0].content.contains("let speed = 3")
+    # Insert puts the answer's code at the cursor
+    ide.insert_code("fn add(a: int, b: int) -> int { a + b }\n")
+    assert ide.ed.buf().text().contains("fn add")
+    # a wrong key is reported, with the key kept out of the message
+    ide.ai.key = "tlp_test123x"
+    ide.ai.input.set("again")
+    ide.ai_send()
+    wait_for(t, || not ide.ai.busy())
+    assert_eq!(ide.ai.items[-1].role, "error")
+    assert ide.ai.items[-1].text.contains("401")
+    assert not ide.ai.items[-1].text.contains("tlp_test123x")
+    # settings are saved for you only
+    ide.ai.key = "tlp_test123"
+    ide.ai.save()
+    let p = f"{home}/.config/ravide/tulpa-ai.json"
+    assert os::is_file(p)
+    assert json::decode(read_file(p)).key == "tlp_test123"
+    os::remove_tree(home)
+})

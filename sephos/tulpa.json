@@ -1,0 +1,16 @@
+{
+  "name": "ravide",
+  "version": "0.1.0",
+  "kind": "tool",
+  "description": ".RAV IDE for SephOS: the Tulpa workbench written in Tulpa on tulpa-ui, with Tulpa Edit's editor, an activity bar, explorer, project search, run configurations from ravide.json, a problems list, a Tulpa terminal, a VCD waveform viewer and state-machine diagrams.",
+  "license": "BUSL-1.1",
+  "entry": "main.rav",
+  "tulpa": ">=3.7",
+  "platforms": ["desktop"],
+  "capabilities": ["fs", "proc"],
+  "keywords": ["ide", "editor", "tulpa", "waveform", "vcd", "sephos"],
+  "category": "tools",
+  "authors": ["LoQiseaking69"],
+  "repository": "https://github.com/LoQiseaking69/dotRAV_IDE",
+  "dependencies": {"tulpa-ui": "^0.2", "tulpa-ui-desktop": "^0.2"}
+}

@@ -1,0 +1,49 @@
+# State machines, from `tulpa graph`'s Mermaid output: each `machine` in a file, its states and
+# its transitions, for the diagram view.
+
+# [{name, file, initial, states: [name], edges: [[from, to, label]]}]
+fn parse_graph(text) {
+    let out = []
+    let cur = nil
+    for raw in text.lines() {
+        let line = raw.strip()
+        if line.starts_with("%% machine ") {
+            let rest = line[11..len(line)]
+            let sp = rest.find(" ")
+            let name = if sp > 0 { rest[0..sp] } else { rest }
+            let file = ""
+            let a = rest.find("(")
+            let b = rest.find(")")
+            if a >= 0 and b > a { file = rest[a + 1..b] }
+            cur = {"name": name, "file": file, "initial": nil, "states": [], "edges": []}
+            out.push(cur)
+            continue
+        }
+        if cur == nil or not line.contains("-->") { continue }
+        let parts = line.split("-->")
+        let from = parts[0].strip()
+        let rest = parts[1]
+        let label = ""
+        let colon = rest.find(":")
+        if colon >= 0 {
+            label = rest[colon + 1..len(rest)].strip()
+            rest = rest[0..colon]
+        }
+        let to = rest.strip()
+        if from == "[*]" {
+            cur["initial"] = to
+            _add_state(cur, to)
+            continue
+        }
+        if to == "[*]" { _add_state(cur, from); continue }
+        _add_state(cur, from)
+        _add_state(cur, to)
+        cur.edges.push([from, to, label])
+    }
+    out
+}
+
+fn _add_state(m, s) {
+    for x in m.states { if x == s { return } }
+    m.states.push(s)
+}
