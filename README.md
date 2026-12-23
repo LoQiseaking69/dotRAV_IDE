@@ -56,7 +56,7 @@ Tulpa kernel: Tulpa Edit's editor with the activity bar, explorer, project searc
 configurations, problems, the Tulpa terminal, the waveform viewer and state-machine diagrams. It is
 the second icon on the SephOS dock.
 
-![.RAV IDE on SephOS](docs/screenshots/sephos-ravide.png)
+![.RAV IDE on SephOS](docs/screenshots/sephos-editor-ai.png)
 
 ## Morty, reimagined in Tulpa
 
