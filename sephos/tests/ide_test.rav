@@ -1,0 +1,149 @@
+# .RAV IDE driven through tulpa-ui's Recorder backend: the workbench around Tulpa Edit's editor.
+import "tulpa-ui" as ui
+from "../src/app" import make_ide
+
+fn tmpdir() {
+    let d = f"/tmp/ravide-test-{proc::pid()}-{crypto::random_hex(4)}"
+    os::mkdir(d)
+    d
+}
+
+fn start(args) {
+    let made = make_ide(args, 1200, 760)
+    let rec = ui.Recorder(width: 1200, height: 760)
+    made[1].backend = rec
+    rec.open("t", 1200, 760)
+    made[1].render()
+    [made[0], made[1], rec]
+}
+
+fn run(t, f) { f(t[2]); t[1].step() }
+
+# waits for the run started in the output panel to end, as the app's tick would
+fn finish_run(t) {
+    let ide = t[0]
+    let n = 0
+    while ide.ed.run_proc != nil and n < 600 {
+        ide.tick(millis())
+        time::sleep(0.05)
+        n += 1
+    }
+    ide.tick(millis())
+    t[1].render()
+}
+
+fn has_text(t, s) { t[2].texts().any(|x| x.contains(s)) }
+
+define_test!(opens_a_project_on_its_entry_file_with_its_run_configurations, {
+    let d = tmpdir()
+    write_file(f"{d}/main.rav", "print(\"hi\")\n")
+    write_file(f"{d}/ravide.json", json::encode({"run_configurations": [
+        {"name": "Hello", "kind": "run", "file": "main.rav", "args": []}]}))
+    let t = start([d])
+    let ide = t[0]
+    assert_eq!(ide.ed.buf().name, "main.rav")
+    ide.ed.update_title()
+    assert_eq!(t[2].title, "main.rav — .RAV IDE")
+    assert_eq!(ide.configs()[0].name, "Hello")
+    run(t, |r| r.key("r", ctrl: true, shift: true))
+    assert_eq!(ide.side, "run")
+    assert has_text(t, "Hello")
+    os::remove_tree(d)
+})
+
+define_test!(run_shows_output_and_check_lists_problems, {
+    let d = tmpdir()
+    write_file(f"{d}/main.rav", "print(\"hi from ravide\")\n")
+    let t = start([f"{d}/main.rav"])
+    let ide = t[0]
+    run(t, |r| r.key("F5", ctrl: true))
+    finish_run(t)
+    assert ide.ed.panel_lines.any(|l| l.contains("hi from ravide"))
+    assert ide.bottom_open
+    write_file(f"{d}/bad.rav", "let x = (1 +\n")
+    ide.open_at(f"{d}/bad.rav", nil, nil)
+    run(t, |r| r.key("F7"))
+    finish_run(t)
+    let ps = ide.problems()
+    assert len(ps) >= 1
+    assert_eq!(ps[0].file, f"{d}/bad.rav")
+    assert_eq!(ide.bottom, "problems")
+    os::remove_tree(d)
+})
+
+define_test!(project_search_finds_text_across_files, {
+    let d = tmpdir()
+    write_file(f"{d}/a.rav", "let motor = 1\n")
+    os::mkdir(f"{d}/lib")
+    write_file(f"{d}/lib/b.rav", "fn motor_on() { }\n")
+    write_file(f"{d}/notes.txt", "motor notes\n")
+    let t = start([d])
+    let ide = t[0]
+    run(t, |r| r.key("f", ctrl: true, shift: true))
+    assert_eq!(ide.focus, "search")
+    run(t, |r| { r.type_text("motor"); r.key("Tab"); r.type_text("*.rav"); r.key("Enter") })
+    assert_eq!(len(ide.search_results), 2)
+    assert has_text(t, "b.rav")
+    os::remove_tree(d)
+})
+
+define_test!(terminal_runs_tulpa_commands_and_expressions, {
+    let d = tmpdir()
+    write_file(f"{d}/main.rav", "print(1)\n")
+    let t = start([d])
+    let ide = t[0]
+    run(t, |r| r.key("`", ctrl: true))
+    assert_eq!(ide.bottom, "terminal")
+    run(t, |r| { r.type_text("$ check main.rav"); r.key("Enter") })
+    assert ide.term_lines.any(|l| l.contains("check main.rav"))
+    run(t, |r| { r.type_text("6 * 7"); r.key("Enter") })
+    let n = 0
+    while not ide.term_lines.any(|l| l.strip() == "42") and n < 200 {
+        ide.tick(millis())
+        time::sleep(0.05)
+        n += 1
+    }
+    assert ide.term_lines.any(|l| l.strip() == "42")
+    run(t, |r| r.key("ArrowUp"))
+    assert_eq!(ide.term_in.text, "6 * 7")
+    ide.request_quit()
+    os::remove_tree(d)
+})
+
+define_test!(a_vcd_file_opens_as_a_waveform, {
+    let d = tmpdir()
+    write_file(f"{d}/wave.vcd", "$timescale 1ns $end\n$scope module top $end\n$var wire 1 ! clk $end\n$var wire 8 \" data $end\n$upscope $end\n$enddefinitions $end\n#0\n0!\nb0 \"\n#5\n1!\nb11010 \"\n#10\n0!\n")
+    let t = start([f"{d}/wave.vcd"])
+    let ide = t[0]
+    ide.sync_centre()
+    t[1].render()
+    assert_eq!(ide.centre, "vcd")
+    assert_eq!(len(ide.vcd.data.signals), 2)
+    assert has_text(t, "clk")
+    assert has_text(t, "data")
+    os::remove_tree(d)
+})
+
+define_test!(machines_view_draws_a_files_state_machines, {
+    let d = tmpdir()
+    write_file(f"{d}/door.rav", "machine Door {\n    state Shut { on open => Open }\n    state Open { on close => Shut }\n}\nlet d = Door()\nprint(d.state)\n")
+    let t = start([f"{d}/door.rav"])
+    let ide = t[0]
+    run(t, |r| r.key("m", ctrl: true, shift: true))
+    assert_eq!(ide.centre, "machines")
+    if ide.machines.error != nil { print(ide.machines.error) }
+    assert_eq!(len(ide.machines.list), 1)
+    assert_eq!(ide.machines.list[0].name, "Door")
+    assert has_text(t, "machine Door")
+    os::remove_tree(d)
+})
+
+define_test!(started_with_no_arguments_it_opens_home_documents, {
+    let d = tmpdir()
+    os::mkdir(f"{d}/Documents")
+    write_file(f"{d}/Documents/main.rav", "print(2)\n")
+    let made = make_ide([], 1200, 760, d)
+    assert_eq!(made[0].ed.root, f"{d}/Documents")
+    assert_eq!(made[0].ed.buf().name, "main.rav")
+    os::remove_tree(d)
+})

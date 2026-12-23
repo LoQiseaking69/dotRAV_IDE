@@ -1,0 +1,1240 @@
+# The editor: open buffers (tabs), the overlays (command palette, quick open, open/save-as path,
+# go to line, confirmations), find and replace, the file explorer, the run/check output panel,
+# and every command with its shortcut. view.rav turns this state into tulpa-ui components.
+
+import "tulpa-ui" as ui
+from "buffer" import Buffer, pos_lt, pos_eq, vcol, col_at, indent_of, is_word, TAB
+from "syntax" import Highlighter, lang_for, lang_name, comment_prefix
+from "field" import Field
+
+const VERSION = "0.1.0"
+const SKIP_DIRS = [".git", "target", "node_modules", "tulpa_modules", "__pycache__", ".cache", "build", "dist"]
+const MAX_PROJECT_FILES = 4000
+const MAX_OPEN_BYTES = 8000000
+
+fn basename(p) { if p == nil { "" } else { let parts = p.rstrip().split("/"); if parts[-1] == "" and len(parts) > 1 { parts[-2] } else { parts[-1] } } }
+fn dirname(p) {
+    if p == nil { return proc::cwd() }
+    let i = len(p) - 1
+    while i > 0 and p[i] != "/" { i -= 1 }
+    if i <= 0 { if len(p) > 0 and p[0] == "/" { "/" } else { proc::cwd() } } else { p[0..i] }
+}
+fn join_path(d, name) { if d.ends_with("/") { d + name } else { d + "/" + name } }
+fn home_dir() { proc::env("HOME", "/") }
+fn pretty_path(p) {
+    let h = home_dir()
+    if p != nil and h != "/" and p.starts_with(h) { "~" + p[len(h)..len(p)] } else { p or "" }
+}
+fn expand_home(p) { if p.starts_with("~") { home_dir() + p[1..len(p)] } else { p } }
+fn abs_path(p) {
+    let q = expand_home(p.strip())
+    if not q.starts_with("/") { q = join_path(proc::cwd(), q) }
+    # fold ./ and ../
+    let out = []
+    for part in q.split("/") {
+        if part == "" or part == "." { continue }
+        if part == ".." { if len(out) > 0 { out.pop() }; continue }
+        out.push(part)
+    }
+    "/" + out.join("/")
+}
+
+# Fuzzy subsequence score (higher is better), nil when `q` isn't a subsequence of `s`.
+fn fuzzy(q, s) {
+    if q == "" { return 0 }
+    let ql = q.lower()
+    let sl = s.lower()
+    let qi = 0
+    let score = 0
+    let prev = -2
+    let i = 0
+    let nq = len(ql)
+    for c in sl.chars() {
+        if qi < nq and c == ql[qi] {
+            score += if prev == i - 1 { 6 } else { 1 }
+            if i == 0 or "/_-. ".contains(sl[i - 1]) { score += 4 }
+            prev = i
+            qi += 1
+        }
+        i += 1
+    }
+    if qi < nq { return nil }
+    score - len(s) / 12
+}
+
+struct Editor {
+    app: any = nil
+    buffers: list = []
+    active: int = 0
+    font_size: int = 14
+    cw: float = 8.0
+    lh: float = 20.0
+    _metrics_for: int = 0
+    focus: str = "editor"           # editor | find | replace | overlay
+    overlay: any = nil              # {kind, field, items, sel, title, on_accept, ...}
+    find_open: bool = false
+    replace_open: bool = false
+    find_q: Field = Field(placeholder: "Find")
+    find_r: Field = Field(placeholder: "Replace")
+    find_case: bool = false
+    explorer_open: bool = true
+    root: str = ""
+    expanded: dict = {}
+    explorer_scroll: float = 0.0
+    explorer_sel: str? = nil
+    _dir_cache: dict = {}
+    panel_open: bool = false
+    panel_title: str = "Output"
+    panel_lines: list = []
+    panel_scroll: float = 0.0
+    run_proc: any = nil
+    run_started: int = 0
+    _run_tail: str = ""
+    _run_err_tail: str = ""
+    diags: dict = {}                # path -> [{line, col, msg}]
+    message: str = ""
+    message_time: int = 0
+    message_kind: str = "info"
+    caret_on: bool = true
+    _blink: int = 0
+    dragging: any = nil
+    _drag_e: any = nil
+    view_box: list = [0, 0, 800, 600]
+    explorer_box: list = [0, 0, 0, 0]
+    panel_box: list = [0, 0, 0, 0]
+    quit_confirmed: bool = false
+    _project_files: list = []
+    _project_time: int = -100000
+    tab_width: int = 4
+    _cache: dict = {}
+    _small_cw: float = 0.0
+
+    fn get_cache(self, k) { self._cache.get(k) }
+    fn set_cache(self, k, v) { self._cache[k] = v }
+    fn lang_of(self, p) { lang_for(p) }
+    # advance of the 13 px monospace font used in fields and overlays
+    fn measure_small(self) {
+        if self._small_cw == 0.0 {
+            if self.app == nil or self.app.backend == nil { return 13 * 0.6 }
+            self._small_cw = float(self.app.backend.measure("MMMMMMMMMMMMMMMMMMMM", 13, "normal", "mono")[0]) / 20.0
+        }
+        self._small_cw
+    }
+
+    # ---- setup ----
+    fn init(self) {
+        if self.root == "" { self.root = proc::cwd() }
+        self.expanded[self.root] = true
+    }
+
+    fn buf(self) {
+        if len(self.buffers) == 0 { self.new_buffer() }
+        self.buffers[clamp(self.active, 0, len(self.buffers) - 1)]
+    }
+
+    fn measure(self, text) {
+        if self.app == nil or self.app.backend == nil { return [len(text) * self.font_size * 0.6, self.font_size * 1.2] }
+        self.app.backend.measure(text, self.font_size, "normal", "mono")
+    }
+
+    # Character advance and line height of the monospace font at the current size.
+    fn metrics(self) {
+        if self._metrics_for != self.font_size {
+            let m = self.measure("MMMMMMMMMMMMMMMMMMMM")
+            self.cw = float(m[0]) / 20.0
+            self.lh = float(round(self.font_size * 1.55))
+            self._metrics_for = self.font_size
+        }
+        [self.cw, self.lh]
+    }
+
+    fn say(self, msg, kind = "info") {
+        self.message = msg
+        self.message_kind = kind
+        self.message_time = millis()
+    }
+
+    fn update_title(self) {
+        if self.app == nil { return }
+        let b = self.buf()
+        let mark = if b.dirty() { "● " } else { "" }
+        self.app.set_title(f"{mark}{b.name} — .RAV IDE")
+    }
+
+    fn clip(self) {
+        let app = self.app
+        {"get": || if app != nil { app.clipboard() } else { "" }, "set": |t| { if app != nil { app.set_clipboard(t) } }}
+    }
+
+    # ---- buffers and files ----
+    fn new_buffer(self, path = nil) {
+        let b = Buffer(path: path, name: if path != nil { basename(path) } else { self._untitled_name() })
+        b.lang = lang_for(path)
+        b.hl = Highlighter(lang: b.lang)
+        self.buffers.push(b)
+        self.active = len(self.buffers) - 1
+        b
+    }
+
+    fn _untitled_name(self) {
+        let n = 1
+        loop {
+            let name = if n == 1 { "untitled.rav" } else { f"untitled-{n}.rav" }
+            if not self.buffers.any(|b| b.path == nil and b.name == name) { return name }
+            n += 1
+        }
+    }
+
+    fn index_of(self, path) {
+        for i, b in enumerate(self.buffers) { if b.path == path { return i } }
+        -1
+    }
+
+    # Opens a file in a tab (or switches to it). A path that doesn't exist opens as a new file
+    # that is created on save.
+    fn open(self, path, line = nil, col = nil) {
+        let p = abs_path(path)
+        let i = self.index_of(p)
+        if i >= 0 {
+            self.active = i
+        } else {
+            if os::is_dir(p) {
+                self.root = p
+                self.expanded[p] = true
+                self._dir_cache = {}
+                self._project_time = -100000
+                self.explorer_open = true
+                self.say(f"Folder: {pretty_path(p)}")
+                return nil
+            }
+            let text = ""
+            let exists = os::is_file(p)
+            if exists {
+                let st = os::stat(p)
+                if st.size > MAX_OPEN_BYTES { self.say(f"{basename(p)} is too large to open ({st.size / 1000000} MB)", "error"); return nil }
+                try { text = read_file(p) } catch err { self.say(f"Couldn't open {basename(p)}: {err}", "error"); return nil }
+                if text.contains(chr(0)) { self.say(f"{basename(p)} looks like a binary file", "error"); return nil }
+            }
+            # reuse a pristine untitled tab
+            let reuse = len(self.buffers) == 1 and self.buffers[0].path == nil and not self.buffers[0].dirty() and
+                        self.buffers[0].text() == ""
+            if reuse { self.buffers = [] }
+            let b = self.new_buffer(p)
+            b.set_text(text)
+            b.mtime = if exists { os::stat(p).mtime } else { nil }
+            if not exists { self.say(f"New file: {pretty_path(p)} (created when you save)") }
+        }
+        let b = self.buf()
+        if line != nil {
+            b.move_to([max(0, line - 1), max(0, (col or 1) - 1)])
+            self.center_cursor()
+        }
+        self.focus = "editor"
+        self.update_title()
+        b
+    }
+
+    fn save(self, b = nil) {
+        if b == nil { b = self.buf() }
+        if b.path == nil { self.save_as(); return false }
+        try {
+            let d = dirname(b.path)
+            if not os::is_dir(d) { os::mkdir(d) }
+            write_file(b.path, b.text())
+        } catch err {
+            self.say(f"Couldn't save {b.name}: {err}", "error")
+            return false
+        }
+        b.saved_version = b.version
+        b.mtime = os::stat(b.path).mtime
+        b.seal()
+        self._dir_cache = {}
+        self.say(f"Saved {pretty_path(b.path)}")
+        if b.lang == "tulpa" { self.check(b, quiet: true) }
+        self.update_title()
+        true
+    }
+
+    fn save_all(self) {
+        let ok = true
+        for b in self.buffers { if b.dirty() and b.path != nil { ok = self.save(b) and ok } }
+        ok
+    }
+
+    fn save_as(self) {
+        let b = self.buf()
+        let start = if b.path != nil { pretty_path(b.path) } else { pretty_path(join_path(self.root, b.name)) }
+        self.open_overlay("save_as", "Save as", start, [])
+    }
+
+    fn close_tab(self, i = nil, force = false) {
+        if i == nil { i = self.active }
+        let b = self.buffers[i]
+        if b.dirty() and not force {
+            self.active = i
+            self.confirm(f"{b.name} has unsaved changes", [
+                {"label": "Save", "detail": "Save, then close the tab", "run": || { if self.save(b) { self.close_tab(self.index_by_obj(b), true) } }},
+                {"label": "Don't save", "detail": "Close and lose the changes", "run": || self.close_tab(self.index_by_obj(b), true)},
+                {"label": "Cancel", "detail": "Keep the tab open", "run": || nil},
+            ])
+            return
+        }
+        self.buffers.remove(b)
+        if len(self.buffers) == 0 { self.new_buffer() }
+        if self.active >= len(self.buffers) { self.active = len(self.buffers) - 1 } elif i < self.active { self.active -= 1 }
+        self.update_title()
+    }
+
+    fn index_by_obj(self, b) {
+        for i, x in enumerate(self.buffers) { if x == b { return i } }
+        -1
+    }
+
+    fn switch_tab(self, delta) {
+        if len(self.buffers) == 0 { return }
+        self.active = (self.active + delta + len(self.buffers)) % len(self.buffers)
+        self.update_title()
+    }
+
+    # Asked when the window is closed: true lets it close.
+    fn request_quit(self) {
+        let dirty = self.buffers.filter(|b| b.dirty())
+        if len(dirty) == 0 or self.quit_confirmed { return true }
+        let names = dirty.map(|b| b.name).join(", ")
+        self.confirm(f"Unsaved changes in {names}", [
+            {"label": "Save all and quit", "detail": "", "run": || { if self.save_all() and self.buffers.all(|b| not b.dirty()) { self.quit_confirmed = true; self.app.quit() } }},
+            {"label": "Quit without saving", "detail": "The changes are lost", "run": || { self.quit_confirmed = true; self.app.quit() }},
+            {"label": "Cancel", "detail": "Keep editing", "run": || nil},
+        ])
+        false
+    }
+
+    # ---- run and check (Tulpa files) ----
+    fn tulpa_exe(self) {
+        let e = proc::env("TULPA_EDIT_TULPA", "")
+        if e != "" { return e }
+        try { let x = os::exe(); if x != nil and x != "" { return x } } catch err { }
+        "tulpa"
+    }
+
+    fn check(self, b = nil, quiet = false) {
+        if b == nil { b = self.buf() }
+        if b.lang != "tulpa" { if not quiet { self.say("Check works on Tulpa (.rav) files") }; return }
+        if b.path == nil or b.dirty() {
+            if not quiet { self.say("Save the file first, then check it") }
+            return
+        }
+        let r = nil
+        try { r = proc::run(self.tulpa_exe(), ["check", b.path], {"timeout": 10, "merge_stderr": true}) } catch err {
+            if not quiet { self.say(f"Couldn't run tulpa check: {err}", "error") }
+            return
+        }
+        let found = []
+        for line in r.stdout.lines() {
+            let d = parse_diag(line)
+            if d != nil { found.push(d) }
+        }
+        self.diags[b.path] = found
+        if r.ok {
+            self.say(if quiet { f"Saved {pretty_path(b.path)} · no syntax errors" } else { "No syntax errors" })
+        } elif len(found) > 0 {
+            self.say(f"Line {found[0].line}: {found[0].msg}", "error")
+        } else {
+            self.say(r.stdout.strip().lines()[0] or "tulpa check failed", "error")
+        }
+    }
+
+    fn run_file(self) {
+        let b = self.buf()
+        if b.lang != "tulpa" { self.say("Run works on Tulpa (.rav) files"); return }
+        if b.path == nil { self.say("Save the file first (Ctrl+S), then run it"); self.save_as(); return }
+        if b.dirty() { if not self.save(b) { return } }
+        self.stop_run(quiet: true)
+        self.panel_open = true
+        self.panel_title = f"Run · {b.name}"
+        self.panel_lines = [f"$ tulpa {pretty_path(b.path)}"]
+        self.panel_scroll = 0.0
+        self._run_tail = ""
+        self._run_err_tail = ""
+        try {
+            self.run_proc = proc::start(self.tulpa_exe(), [b.path], {"cwd": dirname(b.path)})
+            self.run_started = millis()
+            self.say(f"Running {b.name} (Shift+F5 stops it)")
+        } catch err {
+            self.run_proc = nil
+            self.panel_lines.push(f"couldn't start: {err}")
+            self.say(f"Couldn't run {b.name}: {err}", "error")
+        }
+    }
+
+    fn stop_run(self, quiet = false) {
+        if self.run_proc != nil {
+            try { self.run_proc.terminate() } catch err { }
+            self._drain_run()
+            self.panel_lines.push("[stopped]")
+            self.run_proc = nil
+            if not quiet { self.say("Stopped") }
+        }
+    }
+
+    fn _push_output(self, chunk, err) {
+        if chunk == nil or chunk == "" { return }
+        let text = (if err { self._run_err_tail } else { self._run_tail }) + chunk
+        let parts = text.split("\n")
+        let tail = parts.pop()
+        for p in parts { self.panel_lines.push(p.replace("\r", "")) }
+        if err { self._run_err_tail = tail } else { self._run_tail = tail }
+        if len(self.panel_lines) > 5000 { self.panel_lines = self.panel_lines[len(self.panel_lines) - 4000..len(self.panel_lines)] }
+        self.panel_scroll = 1000000000.0      # follow the end
+    }
+
+    fn _drain_run(self) {
+        let p = self.run_proc
+        if p == nil { return false }
+        let got = false
+        try {
+            let out = p.read()
+            let err = p.read_stderr()
+            if out != nil and out != "" { self._push_output(out, false); got = true }
+            if err != nil and err != "" { self._push_output(err, true); got = true }
+        } catch e { }
+        got
+    }
+
+    fn _poll_run(self) {
+        if self.run_proc == nil { return false }
+        let changed = self._drain_run()
+        let code = nil
+        try { code = self.run_proc.poll() } catch e { code = -1 }
+        if code != nil {
+            self._drain_run()
+            if self._run_tail != "" { self.panel_lines.push(self._run_tail); self._run_tail = "" }
+            if self._run_err_tail != "" { self.panel_lines.push(self._run_err_tail); self._run_err_tail = "" }
+            let secs = (millis() - self.run_started) / 1000.0
+            self.panel_lines.push(f"[exited with code {code} after {secs:.1f} s]")
+            self.panel_scroll = 1000000000.0
+            self.say(if code == 0 { "Run finished" } else { f"Run exited with code {code}" }, if code == 0 { "info" } else { "error" })
+            self.run_proc = nil
+            # runtime errors name a line: mark it
+            for l in self.panel_lines {
+                let d = parse_runtime_error(l)
+                if d != nil {
+                    let b = self.buf()
+                    if b.path != nil { self.diags[b.path] = [d] }
+                    break
+                }
+            }
+            return true
+        }
+        changed
+    }
+
+    # ---- overlays ----
+    fn open_overlay(self, kind, title, text, items) {
+        let f = Field()
+        f.set(text)
+        self.overlay = {"kind": kind, "title": title, "field": f, "items": items, "sel": 0, "scroll": 0}
+        self.focus = "overlay"
+        self.refresh_overlay()
+    }
+
+    fn close_overlay(self) {
+        self.overlay = nil
+        self.focus = "editor"
+    }
+
+    fn confirm(self, title, choices) {
+        self.open_overlay("confirm", title, "", choices)
+    }
+
+    fn command_palette(self) { self.open_overlay("palette", "Command", "", []) }
+    fn quick_open(self) { self.open_overlay("quick", "Go to file", "", []) }
+    fn open_dialog(self) {
+        let b = self.buf()
+        let d = if b.path != nil { dirname(b.path) } else { self.root }
+        self.open_overlay("open", "Open file or folder", pretty_path(d) + "/", [])
+    }
+    fn goto_dialog(self) {
+        let b = self.buf()
+        self.open_overlay("goto", f"Go to line (1–{b.line_count()}), or line:column", "", [])
+    }
+
+    # Rebuilds the item list after the overlay's text changes.
+    fn refresh_overlay(self) {
+        let o = self.overlay
+        if o == nil { return }
+        let q = o.field.text
+        if o.kind == "palette" {
+            let scored = []
+            for c in commands(self) {
+                let s = fuzzy(q, c.label)
+                if s != nil { scored.push([s, c]) }
+            }
+            o["items"] = scored.sorted(|x| -x[0]).map(|x| x[1])
+        } elif o.kind == "quick" {
+            let files = self.project_files()
+            let scored = []
+            for f in files {
+                let rel = f[len(self.root) + 1..len(f)]
+                let s = fuzzy(q, rel)
+                if s != nil { scored.push([s + fuzzy(q, basename(f)) * 2, {"label": basename(f), "detail": rel, "path": f}]) }
+                if len(scored) > 3000 { break }
+            }
+            o["items"] = scored.sorted(|x| -x[0]).map(|x| x[1])[0..200]
+        } elif o.kind == "open" or o.kind == "save_as" {
+            let full = expand_home(q)
+            let d = if full.ends_with("/") { full } else { dirname(full) + "/" }
+            let partial = if full.ends_with("/") { "" } else { basename(full) }
+            let items = []
+            if os::is_dir(d) {
+                let names = []
+                try { names = os::list_dir(d) } catch err { }
+                for nm in names.sorted() {
+                    if nm.starts_with(".") and not partial.starts_with(".") { continue }
+                    let s = fuzzy(partial, nm)
+                    if s == nil { continue }
+                    let p = join_path(d, nm)
+                    let isd = os::is_dir(p)
+                    items.push([s + (if isd { 1 } else { 0 }), {"label": nm + (if isd { "/" } else { "" }), "detail": "", "path": p, "dir": isd}])
+                }
+            }
+            o["items"] = items.sorted(|x| -x[0]).map(|x| x[1])[0..300]
+        } elif o.kind == "goto" {
+            o["items"] = []
+        }
+        o["sel"] = clamp(o.sel, 0, max(0, len(o.items) - 1))
+    }
+
+    fn overlay_accept(self, index = nil) {
+        let o = self.overlay
+        if o == nil { return }
+        let i = if index != nil { index } else { o.sel }
+        let item = if i < len(o.items) { o.items[i] } else { nil }
+        let q = o.field.text
+        match o.kind {
+            "palette" => { if item != nil { self.close_overlay(); item.run() } },
+            "confirm" => { if item != nil { self.close_overlay(); item.run() } },
+            "quick" => { if item != nil { self.close_overlay(); self.open(item.path) } },
+            "goto" => {
+                let parts = q.replace(",", ":").split(":")
+                let ln = nil
+                try { ln = int(parts[0].strip()) } catch err { }
+                if ln == nil { self.say("Type a line number", "error"); return }
+                let col = 1
+                if len(parts) > 1 { try { col = int(parts[1].strip()) } catch err { } }
+                self.close_overlay()
+                let b = self.buf()
+                b.move_to([clamp(ln, 1, b.line_count()) - 1, max(0, col - 1)])
+                self.center_cursor()
+            },
+            "open" => {
+                let full = expand_home(q)
+                # Enter acts on the highlighted entry unless the typed text names a file exactly
+                let use_item = item != nil and (index != nil or not os::is_file(full))
+                if use_item {
+                    if item.dir { o.field.set(pretty_path(item.path) + "/"); self.refresh_overlay(); return }
+                    self.close_overlay()
+                    self.open(item.path)
+                    return
+                }
+                if full.strip() == "" { return }
+                self.close_overlay()
+                self.open(full)          # a folder becomes the explorer root; a new name, a new file
+            },
+            "save_as" => {
+                let full = expand_home(q)
+                if index != nil and item != nil {
+                    if item.dir { o.field.set(pretty_path(item.path) + "/"); self.refresh_overlay(); return }
+                    o.field.set(pretty_path(item.path))
+                    return
+                }
+                if full.strip() == "" or full.ends_with("/") { self.say("Type a file name", "error"); return }
+                let p = abs_path(full)
+                let b = self.buf()
+                let other = self.index_of(p)
+                if other >= 0 and self.buffers[other] != b { self.say(f"{basename(p)} is open in another tab", "error"); return }
+                self.close_overlay()
+                b.path = p
+                b.name = basename(p)
+                if b.lang != lang_for(p) { b.lang = lang_for(p); b.hl = Highlighter(lang: b.lang) }
+                self.save(b)
+            },
+            _ => {},
+        }
+    }
+
+    # Tab in a path overlay completes the selected entry.
+    fn overlay_complete(self) {
+        let o = self.overlay
+        if o == nil or len(o.items) == 0 { return }
+        let item = o.items[o.sel]
+        if o.kind == "open" or o.kind == "save_as" {
+            o.field.set(pretty_path(item.path) + (if item.dir { "/" } else { "" }))
+            self.refresh_overlay()
+        }
+    }
+
+    # Every file under the root (cached for 15 s), skipping build and VCS folders.
+    fn project_files(self) {
+        if millis() - self._project_time < 15000 { return self._project_files }
+        let out = []
+        let stack = [self.root]
+        while len(stack) > 0 and len(out) < MAX_PROJECT_FILES {
+            let d = stack.pop()
+            let names = []
+            try { names = os::list_dir(d) } catch err { continue }
+            for nm in names.sorted() {
+                if nm.starts_with(".") or nm in SKIP_DIRS { continue }
+                let p = join_path(d, nm)
+                if os::is_dir(p) { stack.push(p) } else { out.push(p) }
+            }
+        }
+        self._project_files = out
+        self._project_time = millis()
+        out
+    }
+
+    # ---- explorer ----
+    fn dir_entries(self, d) {
+        let hit = self._dir_cache.get(d)
+        if hit != nil { return hit }
+        let names = []
+        try { names = os::list_dir(d) } catch err { }
+        let dirs = []
+        let files = []
+        for nm in names.sorted() {
+            if nm.starts_with(".") or nm == "tulpa_modules" or nm == "target" { continue }
+            let p = join_path(d, nm)
+            if os::is_dir(p) { dirs.push({"name": nm, "path": p, "dir": true}) } else { files.push({"name": nm, "path": p, "dir": false}) }
+        }
+        dirs.extend(files)
+        self._dir_cache[d] = dirs
+        dirs
+    }
+
+    # The visible explorer rows: [{name, path, dir, depth}].
+    fn explorer_rows(self) {
+        let rows = [{"name": basename(self.root), "path": self.root, "dir": true, "depth": 0, "root": true}]
+        self._rows(self.root, 1, rows)
+        rows
+    }
+    fn _rows(self, d, depth, rows) {
+        if not self.expanded.get(d, false) or len(rows) > 5000 { return }
+        for e in self.dir_entries(d) {
+            rows.push({"name": e.name, "path": e.path, "dir": e.dir, "depth": depth})
+            if e.dir { self._rows(e.path, depth + 1, rows) }
+        }
+    }
+
+    fn explorer_click(self, row) {
+        self.explorer_sel = row.path
+        if row.dir {
+            self.expanded[row.path] = not self.expanded.get(row.path, false)
+            if row.get("root") == true { self.expanded[row.path] = true; self._dir_cache = {} }
+        } else {
+            self.open(row.path)
+        }
+    }
+
+    # ---- view geometry ----
+    fn gutter_w(self) {
+        let digits = len(str(self.buf().line_count()))
+        (max(3, digits) + 3) * self.cw
+    }
+    fn visible_lines(self) { max(1, floor(self.view_box[3] / self.lh)) }
+
+    fn ensure_visible(self) {
+        let b = self.buf()
+        let vis = self.visible_lines()
+        let l = b.cur[0]
+        if l < b.scroll_top { b.scroll_top = float(l) }
+        if l > b.scroll_top + vis - 2 { b.scroll_top = float(l - vis + 2) }
+        b.scroll_top = clamp(b.scroll_top, 0.0, float(max(0, b.line_count() - 1)))
+        let text_w = self.view_box[2] - self.gutter_w() - 16
+        let x = vcol(b.lines[l], b.cur[1]) * self.cw
+        if x < b.scroll_left { b.scroll_left = max(0.0, x - text_w / 4) }
+        if x > b.scroll_left + text_w - self.cw * 2 { b.scroll_left = x - text_w + text_w / 4 }
+    }
+
+    fn center_cursor(self) {
+        let b = self.buf()
+        b.scroll_top = float(max(0, b.cur[0] - self.visible_lines() / 2))
+        self.ensure_visible()
+    }
+
+    fn scroll_by(self, lines) {
+        let b = self.buf()
+        b.scroll_top = clamp(b.scroll_top + lines, 0.0, float(max(0, b.line_count() - 1)))
+    }
+
+    # Text position under a point of the editor canvas.
+    fn pos_at(self, x, y) {
+        let b = self.buf()
+        let vb = self.view_box
+        let l = floor((y - vb[1]) / self.lh + b.scroll_top)
+        l = clamp(l, 0, b.line_count() - 1)
+        let vx = (x - vb[0] - self.gutter_w() + b.scroll_left) / self.cw
+        [l, col_at(b.lines[l], max(0, round(vx)))]
+    }
+
+    # ---- find ----
+    fn open_find(self, with_replace = false) {
+        let b = self.buf()
+        if b.has_sel() and b.sel()[0][0] == b.sel()[1][0] { self.find_q.set(b.sel_text()) }
+        self.find_open = true
+        self.replace_open = with_replace
+        self.focus = "find"
+        self.find_q.select_all()
+    }
+
+    fn close_find(self) {
+        self.find_open = false
+        self.replace_open = false
+        self.focus = "editor"
+    }
+
+    fn find_next(self, backwards = false, from_start = false) {
+        let b = self.buf()
+        let q = self.find_q.text
+        if q == "" { return false }
+        let from = if backwards { b.sel()[0] } else { if from_start { b.sel()[0] } else { b.sel()[1] } }
+        let m = b.find(q, from, self.find_case, backwards)
+        if m == nil { self.say(f"No matches for \"{q}\"", "error"); return false }
+        b.select(m[0], m[1])
+        self.ensure_visible()
+        if b.cur[0] < b.scroll_top + 2 or b.cur[0] > b.scroll_top + self.visible_lines() - 3 { self.center_cursor() }
+        true
+    }
+
+    fn replace_one(self) {
+        let b = self.buf()
+        let q = self.find_q.text
+        if q == "" { return }
+        let s = b.sel_text()
+        let same = if self.find_case { s == q } else { s.lower() == q.lower() }
+        if b.has_sel() and same { b.insert(self.find_r.text, "edit") }
+        self.find_next()
+    }
+
+    fn replace_all(self) {
+        let n = self.buf().replace_all(self.find_q.text, self.find_r.text, self.find_case)
+        self.say(if n == 0 { "No matches" } else { f"Replaced {n} {if n == 1 { 'match' } else { 'matches' }}" })
+    }
+
+    # ---- clipboard ----
+    fn copy(self, cut = false) {
+        let b = self.buf()
+        if b.has_sel() {
+            self.app.set_clipboard(b.sel_text())
+            if cut { b.insert("", "edit") }
+        } else {
+            # no selection: the whole line, like most editors
+            let l = b.cur[0]
+            self.app.set_clipboard(b.lines[l] + "\n")
+            if cut { b.select_line(l); b.insert("", "edit") }
+        }
+    }
+
+    fn paste(self) {
+        let t = self.app.clipboard().replace("\r\n", "\n")
+        if t == "" { return }
+        let b = self.buf()
+        if not b.has_sel() and t.ends_with("\n") and t.split("\n").len() == 2 {
+            # a whole copied line goes above the current one
+            let l = b.cur[0]
+            let c = b.cur[1]
+            b.replace([l, 0], [l, 0], t, "edit")
+            b.cur = [l + 1, c]
+            b.anchor = nil
+            b._after_edit()
+            return
+        }
+        b.insert(t, "edit")
+        b.seal()
+    }
+
+    # ---- keys ----
+    fn on_key(self, e) {
+        self.caret_on = true
+        self._blink = millis()
+        let combo = combo_of(e)
+        # global shortcuts first
+        let cmd = shortcut(self, combo)
+        if cmd != nil {
+            cmd.run()
+            self.after_command()
+            return
+        }
+        if self.focus == "overlay" and self.overlay != nil { self.overlay_key(e); return }
+        if self.focus == "find" or self.focus == "replace" { self.find_key(e); return }
+        self.editor_key(e, combo)
+        self.after_command()
+    }
+
+    fn after_command(self) {
+        if self.focus == "editor" { self.ensure_visible() }
+        self.update_title()
+    }
+
+    fn overlay_key(self, e) {
+        let o = self.overlay
+        let n = len(o.items)
+        match e.key {
+            "Escape" => { self.close_overlay(); return },
+            "ArrowDown" => { if n > 0 { o["sel"] = (o.sel + 1) % n }; return },
+            "ArrowUp" => { if n > 0 { o["sel"] = (o.sel - 1 + n) % n }; return },
+            "PageDown" => { o["sel"] = min(max(0, n - 1), o.sel + 10); return },
+            "PageUp" => { o["sel"] = max(0, o.sel - 10); return },
+            "Enter" => { self.overlay_accept(); return },
+            "Tab" => { self.overlay_complete(); return },
+            _ => {},
+        }
+        if o.kind == "confirm" {
+            # first letter of a choice picks it
+            if e.text != nil {
+                for i, it in enumerate(o.items) { if it.label.lower().starts_with(e.text.lower()) { self.overlay_accept(i); return } }
+            }
+            return
+        }
+        let changed = o.field.key(e, self.clip())
+        if changed == true { o["sel"] = 0; self.refresh_overlay() }
+    }
+
+    fn find_key(self, e) {
+        let f = if self.focus == "find" { self.find_q } else { self.find_r }
+        match e.key {
+            "Escape" => { self.close_find(); return },
+            "Tab" => {
+                if self.replace_open { self.focus = if self.focus == "find" { "replace" } else { "find" } }
+                return
+            },
+            "Enter" => {
+                if self.focus == "replace" {
+                    if e.ctrl or e.alt { self.replace_all() } else { self.replace_one() }
+                } else {
+                    self.find_next(e.shift)
+                }
+                return
+            },
+            _ => {},
+        }
+        let changed = f.key(e, self.clip())
+        if changed == true and self.focus == "find" {
+            # search as you type, from where the selection starts
+            self.find_next(false, true)
+        }
+    }
+
+    fn editor_key(self, e, combo) {
+        let b = self.buf()
+        let shift = e.shift
+        let word = e.ctrl or e.alt
+        match e.key {
+            "ArrowLeft" => { b.left(shift, word); return },
+            "ArrowRight" => { b.right(shift, word); return },
+            "ArrowUp" => { if e.ctrl and not shift { self.scroll_by(-1) } else { b.vertical(-1, shift) }; return },
+            "ArrowDown" => { if e.ctrl and not shift { self.scroll_by(1) } else { b.vertical(1, shift) }; return },
+            "Home" => { if e.ctrl { b.doc_start(shift) } else { b.home(shift) }; return },
+            "End" => { if e.ctrl { b.doc_end(shift) } else { b.end(shift) }; return },
+            "PageUp" => { let n = self.visible_lines() - 1; self.scroll_by(-n); b.vertical(-n, shift); return },
+            "PageDown" => { let n = self.visible_lines() - 1; self.scroll_by(n); b.vertical(n, shift); return },
+            "Backspace" => { b.backspace(word); return },
+            "Delete" => { if shift and not e.ctrl { b.delete_lines() } else { b.delete(word) }; return },
+            "Enter" => {
+                if e.ctrl and shift { b.home(); b.insert("\n", "edit"); b.vertical(-1); b.end(); return }
+                if e.ctrl { b.end(); b.newline(); return }
+                b.newline()
+                return
+            },
+            "Tab" => { if shift { b.outdent() } else { b.indent(if b.lines[b.cur[0]].starts_with("\t") { "\t" } else { " " * self.tab_width }) }; return },
+            "Escape" => {
+                if self.find_open { self.close_find() } elif b.has_sel() { b.clear_sel() } elif self.panel_open and self.run_proc == nil { self.panel_open = false }
+                return
+            },
+            _ => {},
+        }
+        if e.text != nil and not e.ctrl and not e.meta {
+            self.type_text(e.text)
+        }
+    }
+
+    # Typed characters, with bracket and quote pairing.
+    fn type_text(self, t) {
+        let b = self.buf()
+        let closers = {"(": ")", "[": "]", "{": "}", "\"": "\"", "'": "'"}
+        let line = b.lines[b.cur[0]]
+        let next = if b.cur[1] < len(line) { line[b.cur[1]] } else { "" }
+        let prev = if b.cur[1] > 0 { line[b.cur[1] - 1] } else { "" }
+        if len(t) == 1 {
+            # typing over an auto-inserted closer
+            if not b.has_sel() and (t == ")" or t == "]" or t == "}" or t == "\"" or t == "'") and next == t {
+                b.move_to([b.cur[0], b.cur[1] + 1])
+                return
+            }
+            let close = closers.get(t)
+            if close != nil {
+                if b.has_sel() and b.sel()[0][0] == b.sel()[1][0] {
+                    # wrap the selection
+                    let s = b.sel()
+                    let inner = b.sel_text()
+                    b.insert(t + inner + close, "edit")
+                    b.select([s[0][0], s[0][1] + 1], [s[0][0], s[0][1] + 1 + len(inner)])
+                    return
+                }
+                let quote = t == "\"" or t == "'"
+                let ok_next = next == "" or " \t)]},;:".contains(next)
+                let ok_prev = not quote or prev == "" or not (is_word(prev) or prev == t)
+                if not b.has_sel() and ok_next and ok_prev {
+                    b.insert(t + close, "type")
+                    b.cur = [b.cur[0], b.cur[1] - 1]
+                    return
+                }
+            }
+            # a closing brace typed on a blank line dedents it
+            if (t == "}" or t == "]" or t == ")") and line.strip() == "" and len(line) >= self.tab_width and b.cur[1] == len(line) {
+                let ind = line[0..len(line) - self.tab_width]
+                b.replace([b.cur[0], 0], [b.cur[0], len(line)], ind + t, "type")
+                b.cur = [b.cur[0], len(ind) + 1]
+                b.anchor = nil
+                b._after_edit()
+                return
+            }
+        }
+        b.insert(t, if t == " " { "type-space" } else { "type" })
+    }
+
+    # ---- mouse ----
+    fn editor_mouse(self, e) {
+        let b = self.buf()
+        let vb = e.box
+        if e.type == "mousedown" {
+            self.caret_on = true
+            self._blink = millis()
+            if self.overlay != nil {
+                let hit = overlay_hit(self, e.x, e.y)
+                if hit == nil { self.close_overlay(); return }
+                if hit >= 0 { self.overlay_accept(hit) }
+                return
+            }
+            self.focus = "editor"
+            if e.x > vb[0] + vb[2] - 14 {
+                self.dragging = {"what": "scrollbar"}
+                self._scroll_to_y(e.y)
+                return
+            }
+            if e.x < vb[0] + self.gutter_w() - self.cw {
+                let p = self.pos_at(e.x, e.y)
+                if e.shift { b.move_to([p[0], 0], true) } else { b.select_line(p[0]) }
+                self.dragging = {"what": "lines", "from": p[0]}
+                return
+            }
+            let p = self.pos_at(e.x, e.y)
+            if e.clicks == 2 {
+                b.select_word(p)
+                self.dragging = {"what": "words", "from": b.sel()}
+            } elif e.clicks == 3 {
+                b.select_line(p[0])
+                self.dragging = {"what": "lines", "from": p[0]}
+            } else {
+                b.move_to(p, e.shift)
+                b.seal()
+                self.dragging = {"what": "text"}
+            }
+            if e.button == "middle" {
+                # middle click pastes (X11 habit) at the click
+                b.move_to(p)
+                self.paste()
+            }
+        } elif e.type == "mousemove" {
+            self._drag_e = e
+            self.drag_to(e.x, e.y)
+        } elif e.type == "mouseup" {
+            self.dragging = nil
+            self._drag_e = nil
+        }
+    }
+
+    fn drag_to(self, x, y) {
+        let d = self.dragging
+        if d == nil { return }
+        let b = self.buf()
+        if d.what == "scrollbar" { self._scroll_to_y(y); return }
+        let vb = self.view_box
+        let p = self.pos_at(x, clamp(y, vb[1], vb[1] + vb[3] - 1))
+        if d.what == "text" {
+            b.move_to(p, true)
+        } elif d.what == "lines" {
+            let a = d.from
+            if p[0] >= a { b.select([a, 0], if p[0] + 1 < b.line_count() { [p[0] + 1, 0] } else { [p[0], len(b.lines[p[0]])] }) }
+            else { b.select(if a + 1 < b.line_count() { [a + 1, 0] } else { [a, len(b.lines[a])] }, [p[0], 0]) }
+        } elif d.what == "words" {
+            let w = b.word_at(p)
+            let from = d.from
+            if pos_lt(p, from[0]) { b.select(from[1], [p[0], w[0]]) } else { b.select(from[0], [p[0], w[1]]) }
+        }
+    }
+
+    fn _scroll_to_y(self, y) {
+        let b = self.buf()
+        let vb = self.view_box
+        let total = b.line_count() + self.visible_lines() - 1
+        let frac = clamp((y - vb[1]) / max(1.0, vb[3]), 0.0, 1.0)
+        b.scroll_top = clamp(frac * total - self.visible_lines() / 2.0, 0.0, float(max(0, b.line_count() - 1)))
+    }
+
+    fn editor_scroll(self, e) {
+        let b = self.buf()
+        if e.get("shift") == true or abs(e.dx) > abs(e.dy) {
+            let d = if abs(e.dx) > abs(e.dy) { e.dx } else { e.dy }
+            b.scroll_left = max(0.0, b.scroll_left + d)
+        } elif e.get("ctrl") == true {
+            self.zoom(if e.dy < 0 { 1 } else { -1 })
+        } else {
+            self.scroll_by(e.dy / self.lh)
+        }
+    }
+
+    fn zoom(self, d) {
+        if d == 0 { self.font_size = 14 } else { self.font_size = clamp(self.font_size + d, 8, 40) }
+        self.metrics()
+        self.say(f"Font size {self.font_size}")
+    }
+
+    fn explorer_mouse(self, e) {
+        if e.type != "mousedown" { return }
+        let rows = self.explorer_rows()
+        let rh = 24.0
+        let i = floor((e.y - e.box[1] - 4 + self.explorer_scroll) / rh)
+        if i >= 0 and i < len(rows) { self.explorer_click(rows[i]) }
+    }
+
+    fn explorer_wheel(self, e) {
+        let rows = len(self.explorer_rows())
+        self.explorer_scroll = clamp(self.explorer_scroll + e.dy, 0.0, max(0.0, rows * 24.0 - self.explorer_box[3] + 24))
+    }
+
+    fn panel_mouse(self, e) {
+        if e.type != "mousedown" { return }
+        let lh = 18.0
+        let first = self._panel_first()
+        let i = first + floor((e.y - e.box[1] - 4) / lh)
+        if i >= 0 and i < len(self.panel_lines) {
+            # click on "file.rav:12:3" or "line 12" jumps there
+            let d = parse_diag(self.panel_lines[i])
+            if d == nil { d = parse_runtime_error(self.panel_lines[i]) }
+            if d != nil {
+                let path = d.get("file")
+                if path != nil and not path.starts_with("/") and self.buf().path != nil { path = join_path(dirname(self.buf().path), path) }
+                if path != nil and os::is_file(path) { self.open(path, d.line, d.col) } else { self.buf().move_to([d.line - 1, d.col - 1]); self.center_cursor() }
+                self.focus = "editor"
+            }
+        }
+    }
+
+    fn _panel_first(self) {
+        let vis = max(1, floor((self.panel_box[3] - 8) / 18.0))
+        let maxf = max(0, len(self.panel_lines) - vis)
+        self.panel_scroll = clamp(self.panel_scroll, 0.0, float(maxf))
+        floor(self.panel_scroll)
+    }
+
+    fn panel_wheel(self, e) { self.panel_scroll = max(0.0, self.panel_scroll + e.dy / 18.0) }
+
+    # ---- tick: caret blink, drag autoscroll, running program output ----
+    fn tick(self, now) {
+        let changed = false
+        if now - self._blink > 530 {
+            self.caret_on = not self.caret_on
+            self._blink = now
+            changed = true
+        }
+        if self.dragging != nil and self._drag_e != nil {
+            let vb = self.view_box
+            let y = self._drag_e.y
+            if y < vb[1] { self.scroll_by(-1); self.drag_to(self._drag_e.x, y); changed = true }
+            if y > vb[1] + vb[3] { self.scroll_by(1); self.drag_to(self._drag_e.x, y); changed = true }
+        }
+        if self._poll_run() { changed = true }
+        if self.message != "" and now - self.message_time > 6000 { self.message = ""; changed = true }
+        changed
+    }
+}
+
+# "file.rav:12:5: message" → {file, line, col, msg}
+fn parse_diag(line) {
+    let parts = line.split(":")
+    if len(parts) < 4 { return nil }
+    let ln = nil
+    let col = nil
+    try { ln = int(parts[1].strip()); col = int(parts[2].strip()) } catch err { return nil }
+    if ln == nil or col == nil { return nil }
+    {"file": parts[0].strip(), "line": ln, "col": col, "msg": parts[3..len(parts)].join(":").strip()}
+}
+
+# "x.rav: runtime error: line 2: undefined variable 'y'" → {line, col: 1, msg}
+fn parse_runtime_error(line) {
+    let i = line.find("runtime error: line ")
+    if i < 0 { return nil }
+    let rest = line[i + 20..len(line)]
+    let j = rest.find(":")
+    if j < 0 { return nil }
+    let ln = nil
+    try { ln = int(rest[0..j]) } catch err { return nil }
+    {"line": ln, "col": 1, "msg": rest[j + 1..len(rest)].strip(), "file": nil}
+}
+
+# "ctrl+shift+s", "alt+ArrowUp", "F5" from a key event.
+fn combo_of(e) {
+    let k = e.key
+    let parts = []
+    if e.ctrl or e.meta { parts.push("ctrl") }
+    if e.alt { parts.push("alt") }
+    if e.shift and (len(k) > 1 or e.ctrl or e.alt or e.meta) { parts.push("shift") }
+    parts.push(if len(k) == 1 { k.lower() } else { k })
+    parts.join("+")
+}
+
+# The command list: shortcut, label, action. The palette shows them all.
+fn commands(ed) {
+    let b = || ed.buf()
+    [
+        {"id": "new", "label": "New file", "keys": "Ctrl+N", "run": || { ed.new_buffer(); ed.focus = "editor" }},
+        {"id": "open", "label": "Open file or folder…", "keys": "Ctrl+O", "run": || ed.open_dialog()},
+        {"id": "quick", "label": "Go to file…", "keys": "Ctrl+P", "run": || ed.quick_open()},
+        {"id": "save", "label": "Save", "keys": "Ctrl+S", "run": || ed.save()},
+        {"id": "save_as", "label": "Save as…", "keys": "Ctrl+Shift+S", "run": || ed.save_as()},
+        {"id": "save_all", "label": "Save all", "keys": "Ctrl+Alt+S", "run": || { ed.save_all(); ed.say("Saved all files") }},
+        {"id": "close", "label": "Close tab", "keys": "Ctrl+W", "run": || ed.close_tab()},
+        {"id": "next_tab", "label": "Next tab", "keys": "Ctrl+Tab", "run": || ed.switch_tab(1)},
+        {"id": "prev_tab", "label": "Previous tab", "keys": "Ctrl+Shift+Tab", "run": || ed.switch_tab(-1)},
+        {"id": "palette", "label": "Command palette", "keys": "Ctrl+Shift+P", "run": || ed.command_palette()},
+        {"id": "undo", "label": "Undo", "keys": "Ctrl+Z", "run": || { if not b().undo() { ed.say("Nothing to undo") } }},
+        {"id": "redo", "label": "Redo", "keys": "Ctrl+Y", "run": || { if not b().redo() { ed.say("Nothing to redo") } }},
+        {"id": "cut", "label": "Cut", "keys": "Ctrl+X", "run": || ed.copy(true)},
+        {"id": "copy", "label": "Copy", "keys": "Ctrl+C", "run": || ed.copy()},
+        {"id": "paste", "label": "Paste", "keys": "Ctrl+V", "run": || ed.paste()},
+        {"id": "select_all", "label": "Select all", "keys": "Ctrl+A", "run": || b().select_all()},
+        {"id": "select_word", "label": "Select word / next occurrence", "keys": "Ctrl+D", "run": || select_next_occurrence(ed)},
+        {"id": "select_line", "label": "Select line", "keys": "Ctrl+L", "run": || { let x = b(); if x.has_sel() { x.move_to([min(x.line_count() - 1, x.sel()[1][0] + 1), 0], true) } else { x.select_line(x.cur[0]) } }},
+        {"id": "find", "label": "Find", "keys": "Ctrl+F", "run": || ed.open_find()},
+        {"id": "replace", "label": "Find and replace", "keys": "Ctrl+H", "run": || ed.open_find(true)},
+        {"id": "find_next", "label": "Find next", "keys": "F3", "run": || { if ed.find_q.text == "" { ed.open_find() } else { ed.find_next() } }},
+        {"id": "find_prev", "label": "Find previous", "keys": "Shift+F3", "run": || ed.find_next(true)},
+        {"id": "goto", "label": "Go to line…", "keys": "Ctrl+G", "run": || ed.goto_dialog()},
+        {"id": "comment", "label": "Toggle line comment", "keys": "Ctrl+/", "run": || { let x = b(); let p = comment_prefix(x.lang); if p == nil { ed.say(f"{lang_name(x.lang)} has no line comments") } else { x.toggle_comment(p) } }},
+        {"id": "duplicate", "label": "Duplicate line", "keys": "Ctrl+Shift+D", "run": || b().duplicate_lines()},
+        {"id": "delete_line", "label": "Delete line", "keys": "Ctrl+Shift+K", "run": || b().delete_lines()},
+        {"id": "line_up", "label": "Move line up", "keys": "Alt+Up", "run": || b().move_lines(-1)},
+        {"id": "line_down", "label": "Move line down", "keys": "Alt+Down", "run": || b().move_lines(1)},
+        {"id": "indent", "label": "Indent", "keys": "Ctrl+]", "run": || { let x = b(); if not x.has_sel() { x.select_line(x.cur[0]) }; x.indent(" " * ed.tab_width) }},
+        {"id": "outdent", "label": "Outdent", "keys": "Ctrl+[", "run": || b().outdent()},
+        {"id": "bracket", "label": "Go to matching bracket", "keys": "Ctrl+M", "run": || { let p = b().bracket_pair(); if p != nil { b().move_to([p[1][0], p[1][1] + 1]) } }},
+        {"id": "explorer", "label": "Toggle file explorer", "keys": "Ctrl+B", "run": || { ed.explorer_open = not ed.explorer_open; ed._dir_cache = {} }},
+        {"id": "panel", "label": "Toggle output panel", "keys": "Ctrl+J", "run": || { ed.panel_open = not ed.panel_open }},
+        {"id": "run", "label": "Run this Tulpa file", "keys": "F5", "run": || ed.run_file()},
+        {"id": "stop", "label": "Stop the running program", "keys": "Shift+F5", "run": || ed.stop_run()},
+        {"id": "check", "label": "Check syntax (tulpa check)", "keys": "F7", "run": || ed.check()},
+        {"id": "zoom_in", "label": "Zoom in", "keys": "Ctrl+=", "run": || ed.zoom(1)},
+        {"id": "zoom_out", "label": "Zoom out", "keys": "Ctrl+-", "run": || ed.zoom(-1)},
+        {"id": "zoom_reset", "label": "Reset zoom", "keys": "Ctrl+0", "run": || ed.zoom(0)},
+        {"id": "trim", "label": "Trim trailing whitespace", "keys": "", "run": || trim_trailing(ed)},
+        {"id": "upper", "label": "Transform to uppercase", "keys": "", "run": || { let x = b(); if x.has_sel() { let s = x.sel(); x.insert(x.sel_text().upper(), "edit"); x.select(s[0], x.cur) } }},
+        {"id": "lower", "label": "Transform to lowercase", "keys": "", "run": || { let x = b(); if x.has_sel() { let s = x.sel(); x.insert(x.sel_text().lower(), "edit"); x.select(s[0], x.cur) } }},
+        {"id": "tabs", "label": "Convert indentation to spaces", "keys": "", "run": || tabs_to_spaces(ed)},
+        {"id": "eol", "label": "Toggle line endings (LF / CRLF)", "keys": "", "run": || { let x = b(); x.crlf = not x.crlf; x.version += 1; ed.say(if x.crlf { "CRLF line endings" } else { "LF line endings" }) }},
+        {"id": "case", "label": "Toggle match case in find", "keys": "Alt+C", "run": || { ed.find_case = not ed.find_case }},
+        {"id": "reload", "label": "Reload file from disk", "keys": "", "run": || reload(ed)},
+        {"id": "quit", "label": "Quit", "keys": "Ctrl+Q", "run": || { if ed.request_quit() { ed.app.quit() } }},
+    ]
+}
+
+# key combo -> command id
+const SHORTCUTS = {
+    "ctrl+n": "new", "ctrl+o": "open", "ctrl+p": "quick", "ctrl+s": "save", "ctrl+shift+s": "save_as",
+    "ctrl+alt+s": "save_all", "ctrl+w": "close", "ctrl+Tab": "next_tab", "ctrl+PageDown": "next_tab",
+    "ctrl+shift+Tab": "prev_tab", "ctrl+PageUp": "prev_tab", "ctrl+shift+p": "palette", "F1": "palette",
+    "ctrl+z": "undo", "ctrl+y": "redo", "ctrl+shift+z": "redo", "ctrl+x": "cut", "ctrl+c": "copy",
+    "ctrl+v": "paste", "shift+Insert": "paste", "ctrl+a": "select_all", "ctrl+d": "select_word",
+    "ctrl+l": "select_line", "ctrl+f": "find", "ctrl+h": "replace", "F3": "find_next", "shift+F3": "find_prev",
+    "ctrl+g": "goto", "ctrl+/": "comment", "ctrl+shift+d": "duplicate", "ctrl+shift+k": "delete_line",
+    "alt+shift+ArrowDown": "duplicate", "alt+ArrowUp": "line_up", "alt+ArrowDown": "line_down",
+    "ctrl+]": "indent", "ctrl+[": "outdent", "ctrl+m": "bracket", "ctrl+b": "explorer", "ctrl+j": "panel",
+    "ctrl+`": "panel", "F5": "run", "shift+F5": "stop", "F7": "check", "ctrl+=": "zoom_in", "ctrl++": "zoom_in",
+    "ctrl+shift+=": "zoom_in", "ctrl+-": "zoom_out", "ctrl+0": "zoom_reset", "alt+c": "case", "ctrl+q": "quit",
+}
+
+# Commands that only make sense while typing in the text area (not in a field or overlay).
+const EDITOR_ONLY = ["undo", "redo", "cut", "copy", "paste", "select_all", "select_word", "select_line", "comment",
+    "duplicate", "delete_line", "line_up", "line_down", "indent", "outdent", "bracket"]
+
+fn shortcut(ed, combo) {
+    let id = SHORTCUTS.get(combo)
+    if id == nil {
+        # Ctrl+1..9 picks a tab
+        if combo.starts_with("ctrl+") and len(combo) == 6 and combo[5].is_digit() and combo[5] != "0" {
+            let i = int(combo[5]) - 1
+            return {"run": || { if i < len(ed.buffers) { ed.active = i; ed.focus = "editor" } }}
+        }
+        return nil
+    }
+    if id in EDITOR_ONLY and ed.focus != "editor" { return nil }
+    if ed.focus == "overlay" and id != "palette" and id != "quit" { return nil }
+    for c in commands(ed) { if c.id == id { return c } }
+    nil
+}
+
+# Ctrl+D: select the word under the cursor, then jump to its next occurrence.
+fn select_next_occurrence(ed) {
+    let b = ed.buf()
+    if not b.has_sel() { b.select_word(b.cur); return }
+    let q = b.sel_text()
+    if q.contains("\n") { return }
+    let m = b.find(q, b.sel()[1], true)
+    if m != nil { b.select(m[0], m[1]) }
+}
+
+fn trim_trailing(ed) {
+    let b = ed.buf()
+    let edits = []
+    for l in 0..b.line_count() {
+        let line = b.lines[l]
+        let t = line.rstrip()
+        if len(t) < len(line) { edits.push([[l, len(t)], [l, len(line)], ""]) }
+    }
+    b.replace_many(edits)
+    b.cur = b.clamp_pos(b.cur)
+    b.anchor = nil
+    ed.say(f"Trimmed {len(edits)} lines")
+}
+
+fn tabs_to_spaces(ed) {
+    let b = ed.buf()
+    let edits = []
+    for l in 0..b.line_count() {
+        let ind = indent_of(b.lines[l])
+        if ind.contains("\t") { edits.push([[l, 0], [l, len(ind)], " " * vcol(ind, len(ind))]) }
+    }
+    b.replace_many(edits)
+    b.cur = b.clamp_pos(b.cur)
+    ed.say(f"Converted {len(edits)} lines")
+}
+
+fn reload(ed) {
+    let b = ed.buf()
+    if b.path == nil or not os::is_file(b.path) { ed.say("This file isn't on disk yet"); return }
+    let c = b.cur
+    b.set_text(read_file(b.path))
+    b.mtime = os::stat(b.path).mtime
+    b.cur = b.clamp_pos(c)
+    ed.say(f"Reloaded {b.name}")
+}
+
+# Index of the overlay row under (x, y), -1 inside the overlay but not on a row, nil outside.
+fn overlay_hit(ed, x, y) {
+    let g = ed.overlay.get("geom")
+    if g == nil { return nil }
+    if x < g.x or x > g.x + g.w or y < g.y or y > g.y + g.h { return nil }
+    if y < g.list_y { return -1 }
+    let i = floor((y - g.list_y) / g.row_h) + g.first
+    if i < len(ed.overlay.items) { i } else { -1 }
+}

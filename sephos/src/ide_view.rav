@@ -1,0 +1,523 @@
+# The .RAV IDE window: Tulpa Edit's tab bar, find bar and status bar around the workbench: the
+# activity bar, the side bar (Explorer, Search, Run, Machines), the centre (the editor, a waveform
+# or state-machine diagrams) and the bottom panel (Output, Problems, Terminal).
+
+import "tulpa-ui" as ui
+from "tulpa-ui" import Column, Row, Box, Text, Button, Canvas, Spacer, Style, rect_op, text_op
+from "edit/view" import T, MONO, tab_bar, find_bar, status_bar, draw_editor, draw_explorer, draw_panel, field_ops
+from "edit/editor" import basename, pretty_path, dirname
+from "project" import kind_label
+from "vcd" import value_at, show_value
+
+const RAV = "#a77bf3"                      # the .RAV IDE violet
+const ACT_W = 46
+const SIDE_W = 270
+const ROW_H = 24.0
+
+fn _btn(label, on_click, active = false, key = nil) {
+    Button(label, on_click: on_click, key: key,
+           style: Style(padding: [3, 10], border_radius: 5, border_width: 1, font_size: 12,
+                        border_color: if active { RAV } else { T.border },
+                        background: if active { "#2a1f45" } else { "#111824" }))
+}
+
+fn view(ide) {
+    let ed = ide.ed
+    ed.metrics()
+    Column([
+        tab_bar(ed),
+        if ed.find_open { find_bar(ed) } else { nil },
+        Row([
+            Canvas(|b| draw_activity(ide, b), key: "activity", style: Style(width: ACT_W),
+                   on_mouse: |e| activity_mouse(ide, e)),
+            if ide.side_open { side(ide) } else { nil },
+            if ide.side_open { Box([], style: Style(width: 1, background: T.border)) } else { nil },
+            centre(ide),
+        ], style: Style(grow: 1, align: "stretch")),
+        if ide.bottom_open { bottom(ide) } else { nil },
+        status_bar(ed),
+    ], style: Style(background: T.bg, color: T.text))
+}
+
+# ---- the activity bar ----
+
+const ACTS = [["explorer", "Explorer"], ["search", "Search"], ["run", "Run"], ["machines", "Machines"]]
+
+fn draw_activity(ide, box) {
+    let ops = [rect_op(box.x, box.y, box.w, box.h, fill: T.bar)]
+    for i, a in enumerate(ACTS) {
+        let y = box.y + 8 + i * 46
+        let on = ide.side_open and ide.side == a[0]
+        if on { ops.push(rect_op(box.x, y, 3, 38, fill: RAV)) }
+        let c = if on { T.text } else { T.dim }
+        let x = box.x + 13
+        let iy = y + 9
+        if a[0] == "explorer" {
+            ops.push(rect_op(x + 4, iy, 14, 18, radius: 2, border_width: 2, border_color: c))
+            ops.push(rect_op(x, iy + 4, 14, 18, radius: 2, fill: T.bar, border_width: 2, border_color: c))
+        } elif a[0] == "search" {
+            ops.push(rect_op(x, iy, 14, 14, radius: 7, border_width: 2, border_color: c))
+            ops.push(rect_op(x + 13, iy + 13, 6, 6, radius: 2, fill: c))
+        } elif a[0] == "run" {
+            ops.push(text_op(x, iy - 2, 24, 24, "▶", color: c, size: 18))
+        } else {
+            ops.push(rect_op(x - 1, iy, 9, 8, radius: 2, border_width: 2, border_color: c))
+            ops.push(rect_op(x + 12, iy + 12, 9, 8, radius: 2, border_width: 2, border_color: c))
+            ops.push(rect_op(x + 3, iy + 8, 2, 8, fill: c))
+            ops.push(rect_op(x + 3, iy + 15, 9, 2, fill: c))
+        }
+    }
+    # the bottom panel's switches: terminal and problems
+    let yb = box.y + box.h - 92
+    let t_on = ide.bottom_open and ide.bottom == "terminal"
+    ops.push(text_op(box.x + 9, yb, 32, 24, ">_", color: if t_on { T.text } else { T.dim }, size: 14, family: MONO, weight: "bold"))
+    let n = len(ide.problems())
+    let p_on = ide.bottom_open and ide.bottom == "problems"
+    ops.push(rect_op(box.x + 14, yb + 46, 18, 18, radius: 9, border_width: 2,
+                     border_color: if n > 0 { T.error } else { if p_on { T.text } else { T.dim } }))
+    ops.push(text_op(box.x + 14, yb + 46, 18, 18, if n > 9 { "9+" } else { str(n) },
+                     color: if n > 0 { T.error } else { T.dim }, size: 10, align: "center"))
+    ops
+}
+
+fn activity_mouse(ide, e) {
+    if e.type != "mousedown" { return }
+    let y = e.y - e.box[1]
+    let i = floor((y - 8) / 46)
+    if i >= 0 and i < len(ACTS) and y < 8 + len(ACTS) * 46 {
+        let s = ACTS[i][0]
+        if s == "machines" { ide.command("side_machines") } else { ide.set_side(s) }
+        return
+    }
+    let yb = e.box[3] - 92
+    if y >= yb and y < yb + 30 { ide.toggle_bottom("terminal") }
+    elif y >= yb + 40 and y < yb + 70 { ide.toggle_bottom("problems") }
+}
+
+# ---- the side bar ----
+
+fn _side_head(title, extra) {
+    Row([Text(title, style: Style(font_size: 11, color: T.dim, font_weight: "bold")), Spacer()] + extra,
+        style: Style(height: 32, padding: [0, 12], align: "center", gap: 6, background: T.panel))
+}
+
+fn side(ide) {
+    let ed = ide.ed
+    let body = nil
+    if ide.side == "explorer" {
+        body = Column([
+            _side_head("EXPLORER", [Text(ide.project.name, style: Style(font_size: 11, color: RAV))]),
+            Canvas(|b| draw_explorer(ed, b), key: "explorer", style: Style(grow: 1),
+                   on_mouse: |e| { ed.explorer_mouse(e); ide.focus = "editor"; ide.centre = "editor"; ide.sync_centre() },
+                   on_scroll: |e| ed.explorer_wheel(e)),
+        ], style: Style(grow: 1))
+    } elif ide.side == "search" {
+        let field = |f, which| Canvas(|bx| field_ops(ed, f, bx, ide.focus == which), key: f"ide-field-{which}",
+                                       style: Style(height: 26),
+                                       on_mouse: |e| { if e.type == "mousedown" { ide.focus = which; f.cur = f.col_at(e.x - e.box[0] - 8, ed.cw); f.anchor = nil } })
+        body = Column([
+            _side_head("SEARCH", [_btn("Aa", |e| { ide.search_case = not ide.search_case; ide.do_search() }, ide.search_case)]),
+            Column([field(ide.search_q, "search"), field(ide.search_glob, "glob"),
+                    Text("Enter searches · Tab switches fields", style: Style(font_size: 11, color: T.faint))],
+                   style: Style(gap: 6, padding: [8, 10])),
+            Canvas(|b| draw_results(ide, b), key: "search-results", style: Style(grow: 1),
+                   on_mouse: |e| results_mouse(ide, e), on_scroll: |e| { ide.search_scroll = max(0.0, ide.search_scroll + e.dy) }),
+        ], style: Style(grow: 1))
+    } elif ide.side == "run" {
+        let running = ed.run_proc != nil
+        body = Column([
+            _side_head("RUN", [if running { _btn("■ Stop", |e| ed.stop_run(), true) } else { _btn("▶ Run", |e| ide.run_selected(), false, "ide-run") }]),
+            Canvas(|b| draw_configs(ide, b), key: "configs", style: Style(grow: 1),
+                   on_mouse: |e| configs_mouse(ide, e), on_scroll: |e| { ide.side_scroll = max(0.0, ide.side_scroll + e.dy) }),
+        ], style: Style(grow: 1))
+    } else {
+        body = Column([
+            _side_head("MACHINES", [_btn("Refresh", |e| ide.show_machines())]),
+            Canvas(|b| draw_machine_list(ide, b), key: "machine-list", style: Style(grow: 1)),
+        ], style: Style(grow: 1))
+    }
+    Box([body], style: Style(width: SIDE_W, direction: "column", background: T.panel))
+}
+
+fn draw_results(ide, box) {
+    let ops = [rect_op(box.x, box.y, box.w, box.h, fill: T.panel)]
+    let rows = result_rows(ide)
+    let first = max(0, floor(ide.search_scroll / ROW_H))
+    for k in 0..(ceil(box.h / ROW_H) + 1) {
+        let i = first + k
+        if i >= len(rows) { break }
+        let r = rows[i]
+        let y = box.y + i * ROW_H - ide.search_scroll
+        if r.kind == "file" {
+            ops.push(text_op(box.x + 10, y, box.w - 20, ROW_H, basename(r.path), color: T.text, size: 12, weight: "bold"))
+            ops.push(text_op(box.x + 10, y, box.w - 20, ROW_H, f"{r.count}", color: T.dim, size: 11, align: "right"))
+        } else {
+            ops.push(text_op(box.x + 22, y, 40, ROW_H, str(r.hit.line), color: T.dim, size: 11, family: MONO))
+            ops.push(text_op(box.x + 56, y, box.w - 64, ROW_H, r.hit.text, color: "#aebccc", size: 12, family: MONO))
+        }
+    }
+    if len(ide.search_results) == 0 and ide.search_q.text != "" {
+        ops.push(text_op(box.x + 12, box.y + 8, box.w - 24, ROW_H, "No results", color: T.dim, size: 12))
+    }
+    ops
+}
+
+# Results grouped by file: a heading row per file, then its lines.
+fn result_rows(ide) {
+    let rows = []
+    let last = nil
+    for h in ide.search_results {
+        if h.path != last {
+            let n = ide.search_results.filter(|x| x.path == h.path).len()
+            rows.push({"kind": "file", "path": h.path, "count": n})
+            last = h.path
+        }
+        rows.push({"kind": "hit", "hit": h})
+    }
+    rows
+}
+
+fn results_mouse(ide, e) {
+    if e.type != "mousedown" { return }
+    let rows = result_rows(ide)
+    let i = floor((e.y - e.box[1] + ide.search_scroll) / ROW_H)
+    if i >= 0 and i < len(rows) and rows[i].kind == "hit" {
+        let h = rows[i].hit
+        ide.open_at(h.path, h.line, h.col)
+    }
+}
+
+fn draw_configs(ide, box) {
+    let ops = [rect_op(box.x, box.y, box.w, box.h, fill: T.panel)]
+    let cs = ide.configs()
+    let y = box.y + 6 - ide.side_scroll
+    let proj = ide.project
+    if len(proj.configs) > 0 {
+        ops.push(text_op(box.x + 12, y, box.w - 24, ROW_H, proj.name.upper(), color: RAV, size: 11, weight: "bold"))
+        y += ROW_H
+    }
+    for i, c in enumerate(cs) {
+        if i == len(proj.configs) {
+            ops.push(text_op(box.x + 12, y + 6, box.w - 24, ROW_H, "THIS FILE", color: T.dim, size: 11, weight: "bold"))
+            y += ROW_H + 6
+        }
+        let sel = i == ide.run_sel
+        if sel { ops.push(rect_op(box.x + 4, y, box.w - 8, 40, radius: 5, fill: "#2a1f45")) }
+        ops.push(text_op(box.x + 14, y + 2, box.w - 28, 20, c.name, color: if sel { T.text } else { "#aebccc" }, size: 13))
+        ops.push(text_op(box.x + 14, y + 20, box.w - 28, 18, f"{kind_label(c.kind)} · {basename(c.file)}", color: T.dim, size: 11))
+        y += 44
+    }
+    if len(cs) == 0 {
+        ops.push(text_op(box.x + 12, box.y + 10, box.w - 24, 60, "Open a Tulpa file, or a folder with a ravide.json, to see what can run.", color: T.dim, size: 12))
+    }
+    ops
+}
+
+fn configs_mouse(ide, e) {
+    if e.type != "mousedown" and e.type != "dblclick" { return }
+    let cs = ide.configs()
+    let y = e.y - e.box[1] - 6 + ide.side_scroll
+    let top = if len(ide.project.configs) > 0 { ROW_H } else { 0.0 }
+    for i, c in enumerate(cs) {
+        if i == len(ide.project.configs) { top += ROW_H + 6 }
+        if y >= top and y < top + 44 {
+            if ide.run_sel == i and e.get("clicks", 1) >= 2 { ide.run_config(c) }
+            ide.run_sel = i
+            return
+        }
+        top += 44
+    }
+}
+
+fn draw_machine_list(ide, box) {
+    let ops = [rect_op(box.x, box.y, box.w, box.h, fill: T.panel)]
+    let m = ide.machines
+    if m == nil { return ops }
+    let y = box.y + 8
+    if m.path != nil { ops.push(text_op(box.x + 12, y, box.w - 24, ROW_H, basename(m.path), color: T.dim, size: 12)); y += ROW_H }
+    for mc in m.list {
+        ops.push(text_op(box.x + 12, y, box.w - 24, ROW_H, f"machine {mc.name}", color: T.text, size: 13, family: MONO))
+        ops.push(text_op(box.x + 24, y + ROW_H, box.w - 36, ROW_H, f"{len(mc.states)} states · {len(mc.edges)} transitions", color: T.dim, size: 11))
+        y += ROW_H * 2 + 4
+    }
+    ops
+}
+
+# ---- the centre ----
+
+fn centre(ide) {
+    let ed = ide.ed
+    if ide.centre == "vcd" and ide.vcd != nil {
+        return Column([
+            Row([
+                Text(f"Waveform · {basename(ide.vcd.path)} · timescale {ide.vcd.data.timescale}", style: Style(font_size: 12, color: T.dim)),
+                Spacer(),
+                _btn("Zoom in", |e| vcd_zoom(ide, 0.5)), _btn("Zoom out", |e| vcd_zoom(ide, 2.0)),
+                _btn("Fit", |e| { ide.vcd["t0"] = 0; ide.vcd["t1"] = ide.vcd.data.end }),
+                _btn("Text", |e| { ide.centre = "editor" }),
+            ], style: Style(height: 34, gap: 6, padding: [0, 10], align: "center", background: T.panel)),
+            Canvas(|b| draw_vcd(ide, b), key: "vcd", style: Style(grow: 1),
+                   on_mouse: |e| vcd_mouse(ide, e), on_scroll: |e| vcd_scroll(ide, e)),
+        ], style: Style(grow: 1))
+    }
+    if ide.centre == "machines" and ide.machines != nil {
+        return Column([
+            Row([
+                Text(if ide.machines.path != nil { f"State machines · {basename(ide.machines.path)}" } else { "State machines" }, style: Style(font_size: 12, color: T.dim)),
+                Spacer(),
+                _btn("Refresh", |e| ide.show_machines()),
+                _btn("Editor", |e| { ide.centre = "editor"; ide.sync_centre() }),
+            ], style: Style(height: 34, gap: 6, padding: [0, 10], align: "center", background: T.panel)),
+            Canvas(|b| draw_machines(ide, b), key: "machines", style: Style(grow: 1)),
+        ], style: Style(grow: 1))
+    }
+    Canvas(|b| draw_editor(ed, b), key: "text", style: Style(grow: 1),
+           on_mouse: |e| { ide.focus = "editor"; ed.editor_mouse(e) }, on_scroll: |e| ed.editor_scroll(e))
+}
+
+# -- waveforms
+
+const NAME_W = 190
+const LANE_H = 30
+
+fn vcd_x(v, t, x0, w) { x0 + (t - v.t0) * w / max(1, v.t1 - v.t0) }
+
+fn draw_vcd(ide, box) {
+    let v = ide.vcd
+    let d = v.data
+    let ops = [rect_op(box.x, box.y, box.w, box.h, fill: T.bg)]
+    let x0 = box.x + NAME_W
+    let w = box.w - NAME_W - 12
+    # the time axis
+    ops.push(rect_op(box.x, box.y, box.w, 24, fill: T.panel))
+    for k in 0..=8 {
+        let t = v.t0 + (v.t1 - v.t0) * k / 8
+        let x = vcd_x(v, t, x0, w)
+        ops.push(rect_op(x, box.y + 16, 1, 8, fill: T.dim))
+        ops.push(text_op(x + 3, box.y + 2, 90, 16, str(t), color: T.dim, size: 10, family: MONO))
+    }
+    let y = box.y + 30
+    for i in v.top..len(d.signals) {
+        if y + LANE_H > box.y + box.h { break }
+        let s = d.signals[i]
+        let ch = d.changes[s.id]
+        ops.push(rect_op(box.x, y + LANE_H - 1, box.w, 1, fill: T.guide))
+        let shown = if v.cursor != nil { " = " + show_value(value_at(ch, v.cursor), s.width) } else { "" }
+        ops.push(text_op(box.x + 10, y, NAME_W - 14, LANE_H, s.name + shown, color: "#aebccc", size: 12, family: MONO))
+        let hi = y + 6
+        let lo = y + LANE_H - 7
+        # the value at the left edge, then every change in view
+        let cur = value_at(ch, v.t0)
+        let cx = x0
+        let marks = []
+        for c in ch {
+            if c[0] <= v.t0 { continue }
+            if c[0] > v.t1 { break }
+            marks.push(c)
+        }
+        marks.push([v.t1, nil])
+        for m in marks {
+            let nx = min(vcd_x(v, m[0], x0, w), x0 + w)
+            if s.width <= 1 {
+                let yy = if cur == "1" { hi } else { lo }
+                let color = if cur == "1" or cur == "0" { T.ok } else { T.error }
+                if cur == "x" or cur == "z" {
+                    ops.push(rect_op(cx, hi, max(1.0, nx - cx), lo - hi, fill: "#3a1a1a"))
+                } else {
+                    ops.push(rect_op(cx, yy, max(1.0, nx - cx), 2, fill: color))
+                }
+                if m[1] != nil and m[1] != cur { ops.push(rect_op(nx, hi, 2, lo - hi + 2, fill: T.ok)) }
+            } else {
+                ops.push(rect_op(cx + 1, hi, max(1.0, nx - cx - 2), lo - hi, radius: 3, border_width: 1, border_color: T.accent,
+                                 fill: if cur.contains("x") { "#3a1a1a" } else { "#10233a" }))
+                if nx - cx > 30 { ops.push(text_op(cx + 6, hi, nx - cx - 10, lo - hi, show_value(cur, s.width), color: T.text, size: 11, family: MONO)) }
+            }
+            if m[1] != nil { cur = m[1] }
+            cx = nx
+        }
+        y += LANE_H
+    }
+    if v.cursor != nil and v.cursor >= v.t0 and v.cursor <= v.t1 {
+        let x = vcd_x(v, v.cursor, x0, w)
+        ops.push(rect_op(x, box.y, 1, box.h, fill: T.warn))
+        ops.push(text_op(x + 4, box.y + 2, 120, 16, f"t = {v.cursor}", color: T.warn, size: 10, family: MONO))
+    }
+    if len(d.signals) == 0 { ops.push(text_op(box.x + 12, box.y + 40, box.w, 20, "No signals in this file", color: T.dim, size: 12)) }
+    ops
+}
+
+fn vcd_time_at(ide, e) {
+    let v = ide.vcd
+    let x0 = e.box[0] + NAME_W
+    let w = e.box[2] - NAME_W - 12
+    v.t0 + floor((e.x - x0) * (v.t1 - v.t0) / max(1, w))
+}
+
+fn vcd_mouse(ide, e) {
+    if e.type != "mousedown" { return }
+    if e.x - e.box[0] < NAME_W { return }
+    ide.vcd["cursor"] = clamp(vcd_time_at(ide, e), 0, ide.vcd.data.end)
+}
+
+fn vcd_zoom(ide, f) {
+    let v = ide.vcd
+    let mid = if v.cursor != nil { v.cursor } else { (v.t0 + v.t1) / 2 }
+    let span = max(4, floor((v.t1 - v.t0) * f))
+    let t0 = max(0, mid - span / 2)
+    v["t0"] = t0
+    v["t1"] = min(max(t0 + span, t0 + 4), max(v.data.end, t0 + 4))
+}
+
+fn vcd_scroll(ide, e) {
+    let v = ide.vcd
+    if e.get("ctrl") == true { vcd_zoom(ide, if e.dy < 0 { 0.8 } else { 1.25 }); return }
+    if e.get("shift") == true or abs(e.get("dx", 0.0)) > abs(e.dy) {
+        let d = if abs(e.get("dx", 0.0)) > abs(e.dy) { e.dx } else { e.dy }
+        let step = max(1, floor((v.t1 - v.t0) * d / 600))
+        let t0 = clamp(v.t0 + step, 0, max(0, v.data.end - (v.t1 - v.t0)))
+        v["t1"] = t0 + (v.t1 - v.t0)
+        v["t0"] = t0
+        return
+    }
+    v["top"] = clamp(v.top + (if e.dy > 0 { 1 } else { -1 }), 0, max(0, len(v.data.signals) - 1))
+}
+
+# -- state machines: one row of states per machine, transitions routed below them
+
+const BOX_W = 150
+const BOX_H = 44
+const GAP = 56
+
+fn draw_machines(ide, box) {
+    let m = ide.machines
+    let ops = [rect_op(box.x, box.y, box.w, box.h, fill: T.bg)]
+    if m.error != nil {
+        ops.push(text_op(box.x + 16, box.y + 16, box.w - 32, box.h - 32, m.error, color: T.dim, size: 13))
+        return ops
+    }
+    let y = box.y + 20
+    for mc in m.list {
+        let n = len(mc.states)
+        let scale = min(1.0, (box.w - 40) / max(1, n * BOX_W + (n - 1) * GAP))
+        let bw = BOX_W * scale
+        let gap = GAP * scale
+        ops.push(text_op(box.x + 20, y, box.w - 40, 22, f"machine {mc.name}", color: RAV, size: 14, family: MONO, weight: "bold"))
+        y += 34
+        let xs = {}
+        for i, s in enumerate(mc.states) {
+            let x = box.x + 20 + i * (bw + gap)
+            xs[s] = x
+            let init = s == mc.initial
+            ops.push(rect_op(x, y, bw, BOX_H, radius: 10, fill: if init { "#2a1f45" } else { "#111824" },
+                             border_width: 2, border_color: if init { RAV } else { T.border }))
+            ops.push(text_op(x, y, bw, BOX_H, s, color: T.text, size: 13, align: "center"))
+            if init { ops.push(text_op(x, y - 18, bw, 16, "start", color: RAV, size: 10, align: "center")) }
+        }
+        # each transition gets its own lane under the boxes: down from its source, across, and
+        # up into its target, with the event on the lane
+        let lane = y + BOX_H + 18
+        for k, e in enumerate(mc.edges) {
+            let a = xs.get(e[0])
+            let b = xs.get(e[1])
+            if a == nil or b == nil { continue }
+            let ly = lane + k * 26
+            let off = (k % 5) * 8 - 16
+            let ax = a + bw / 2 + off
+            let bx = b + bw / 2 - off
+            let c = if e[0] == e[1] { T.warn } else { T.accent }
+            ops.push(rect_op(ax, y + BOX_H, 2, ly - y - BOX_H, fill: c))
+            ops.push(rect_op(min(ax, bx), ly, abs(bx - ax) + 2, 2, fill: c))
+            ops.push(rect_op(bx, y + BOX_H + 8, 2, ly - y - BOX_H - 8, fill: c))
+            ops.push(text_op(bx - 6, y + BOX_H - 2, 14, 14, "▲", color: c, size: 11))
+            let label = if e[2] == "" { "" } else { e[2] }
+            ops.push(text_op(min(ax, bx) + 8, ly - 17, max(80.0, abs(bx - ax)), 16, label, color: "#aebccc", size: 11, family: MONO))
+        }
+        y = lane + len(mc.edges) * 26 + 30
+    }
+    ops
+}
+
+# ---- the bottom panel ----
+
+fn bottom(ide) {
+    let ed = ide.ed
+    let tab = |id, label| Box([Text(label, style: Style(font_size: 12, color: if ide.bottom == id { T.text } else { T.dim }))],
+                              key: f"bottom-{id}", on_click: |e| { ide.bottom = id; if id == "terminal" { ide.focus = "terminal" } },
+                              style: Style(padding: [0, 12], height: 30, align: "center",
+                                           border_width: 0, background: if ide.bottom == id { "#151c27" } else { T.panel }))
+    let np = len(ide.problems())
+    let head = Row([
+        tab("output", "OUTPUT"),
+        tab("problems", if np > 0 { f"PROBLEMS {np}" } else { "PROBLEMS" }),
+        tab("terminal", "TERMINAL"),
+        Spacer(),
+        if ide.bottom == "output" { if ed.run_proc != nil { _btn("Stop", |e| ed.stop_run()) } else { _btn("Run again", |e| ide.run_selected()) } } else { nil },
+        if ide.bottom == "output" { _btn("Clear", |e| { ed.panel_lines = [] }) } else { nil },
+        if ide.bottom == "terminal" { _btn("Clear", |e| { ide.term_lines = [] }) } else { nil },
+        _btn("✕", |e| { ide.bottom_open = false }),
+    ], style: Style(gap: 6, padding: [0, 8, 0, 0], align: "center", background: T.panel))
+    let body = nil
+    if ide.bottom == "output" {
+        body = Canvas(|b| draw_panel(ed, b), key: "panel", style: Style(height: 200),
+                      on_mouse: |e| { ed.panel_mouse(e); ide.sync_centre() }, on_scroll: |e| ed.panel_wheel(e))
+    } elif ide.bottom == "problems" {
+        body = Canvas(|b| draw_problems(ide, b), key: "problems", style: Style(height: 200),
+                      on_mouse: |e| problems_mouse(ide, e), on_scroll: |e| { ide.problems_scroll = max(0.0, ide.problems_scroll + e.dy) })
+    } else {
+        body = Column([
+            Canvas(|b| draw_terminal(ide, b), key: "terminal", style: Style(height: 172),
+                   on_mouse: |e| { if e.type == "mousedown" { ide.focus = "terminal" } },
+                   on_scroll: |e| { ide.term_scroll = max(0.0, ide.term_scroll + e.dy / 18.0) }),
+            Canvas(|bx| field_ops(ed, ide.term_in, bx, ide.focus == "terminal"), key: "term-in", style: Style(height: 28),
+                   on_mouse: |e| { if e.type == "mousedown" { ide.focus = "terminal" } }),
+        ])
+    }
+    Column([head, body], style: Style(border_width: 0))
+}
+
+fn draw_problems(ide, box) {
+    let ops = [rect_op(box.x, box.y, box.w, box.h, fill: "#080b10")]
+    let ps = ide.problems()
+    if len(ps) == 0 {
+        ops.push(text_op(box.x + 12, box.y + 8, box.w - 24, 18, "No problems. Saving a Tulpa file checks it; F7 checks, Ctrl+Alt+P proves.", color: T.dim, size: 12))
+        return ops
+    }
+    let first = max(0, floor(ide.problems_scroll / 20.0))
+    for k in 0..floor(box.h / 20.0) {
+        let i = first + k
+        if i >= len(ps) { break }
+        let p = ps[i]
+        let y = box.y + 4 + k * 20
+        ops.push(rect_op(box.x + 12, y + 6, 8, 8, radius: 4, fill: T.error))
+        ops.push(text_op(box.x + 28, y, box.w - 300, 20, p.msg, color: T.text, size: 12))
+        ops.push(text_op(box.x + box.w - 270, y, 260, 20, f"{basename(p.file)}:{p.line}:{p.col}", color: T.dim, size: 12, family: MONO, align: "right"))
+    }
+    ops
+}
+
+fn problems_mouse(ide, e) {
+    if e.type != "mousedown" { return }
+    let ps = ide.problems()
+    let i = max(0, floor(ide.problems_scroll / 20.0)) + floor((e.y - e.box[1] - 4) / 20.0)
+    if i >= 0 and i < len(ps) { ide.open_at(ps[i].file, ps[i].line, ps[i].col) }
+}
+
+fn draw_terminal(ide, box) {
+    let ops = [rect_op(box.x, box.y, box.w, box.h, fill: "#080b10")]
+    let lh = 18.0
+    let vis = max(1, floor((box.h - 8) / lh))
+    let maxf = max(0, len(ide.term_lines) - vis)
+    ide.term_scroll = clamp(ide.term_scroll, 0.0, float(maxf))
+    let first = floor(ide.term_scroll)
+    if len(ide.term_lines) == 0 {
+        ops.push(text_op(box.x + 10, box.y + 4, box.w - 20, lh, "Tulpa terminal: an expression goes to `tulpa repl`, `$ check main.rav` runs a tulpa command, `! program args` runs a program.", color: T.dim, size: 12))
+    }
+    for k in 0..vis {
+        let i = first + k
+        if i >= len(ide.term_lines) { break }
+        let l = ide.term_lines[i]
+        let c = if l.starts_with("› ") { T.accent } else { if l.contains("error") { T.error } else { T.text } }
+        ops.push(text_op(box.x + 10, box.y + 4 + k * lh, box.w - 20, lh, l, color: c, size: 12, family: MONO))
+    }
+    ops
+}

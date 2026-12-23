@@ -1,0 +1,63 @@
+# Find in files: every line of the project's text files that holds the query.
+
+const SKIP_DIRS = [".git", "tulpa_modules", "build", "target", "node_modules", "__pycache__", "dist"]
+const MAX_RESULTS = 500
+const MAX_FILE = 1048576
+
+fn _join(d, name) { if d.ends_with("/") { d + name } else { d + "/" + name } }
+
+# Does `name` fit `glob`, a comma-separated list like "*.rav, *.md" ("" fits everything)?
+fn glob_fits(glob, name) {
+    if glob.strip() == "" { return true }
+    for g in glob.split(",") {
+        let p = g.strip()
+        if p == "" { continue }
+        if p.starts_with("*") {
+            if name.ends_with(p[1..len(p)]) { return true }
+        } elif p == name { return true }
+    }
+    false
+}
+
+# [{path, line, col, text}] for `q` under `root`; at most MAX_RESULTS.
+fn find_in_files(root, q, match_case = false, glob = "") {
+    let out = []
+    if q == "" { return out }
+    let needle = if match_case { q } else { q.lower() }
+    let stack = [root]
+    while len(stack) > 0 and len(out) < MAX_RESULTS {
+        let d = stack.pop()
+        let names = []
+        try { names = os::list_dir(d) } catch e { continue }
+        names.sort()
+        let subdirs = []
+        for name in names {
+            if name.starts_with(".") { continue }
+            let p = _join(d, name)
+            if os::is_dir(p) {
+                if not SKIP_DIRS.contains(name) { subdirs.push(p) }
+                continue
+            }
+            if not glob_fits(glob, name) { continue }
+            let size = 0
+            try { size = os::stat(p).size } catch e { continue }
+            if size > MAX_FILE { continue }
+            let text = ""
+            try { text = read_file(p) } catch e { continue }
+            if text.contains(chr(0)) { continue }        # not a text file
+            for i, line in enumerate(text.lines()) {
+                let hay = if match_case { line } else { line.lower() }
+                let col = hay.find(needle)
+                if col >= 0 {
+                    out.push({"path": p, "line": i + 1, "col": col + 1, "text": line.strip()})
+                    if len(out) >= MAX_RESULTS { break }
+                }
+            }
+            if len(out) >= MAX_RESULTS { break }
+        }
+        # depth first, in name order
+        let i = len(subdirs) - 1
+        while i >= 0 { stack.push(subdirs[i]); i -= 1 }
+    }
+    out
+}

@@ -1,0 +1,657 @@
+# A text buffer: lines, a cursor with an optional selection, and undo/redo.
+#
+# Positions are [line, col], both 0-based, col counted in characters. Every change goes through
+# replace(a, b, text), which records an undoable step; consecutive typing (or deleting) is merged
+# into one step so Ctrl+Z undoes a word-sized chunk, not one letter.
+
+const TAB = 4
+const MERGE_MS = 1200
+
+fn pos_lt(a, b) { a[0] < b[0] or (a[0] == b[0] and a[1] < b[1]) }
+fn pos_eq(a, b) { a[0] == b[0] and a[1] == b[1] }
+fn pos_min(a, b) { if pos_lt(b, a) { b } else { a } }
+fn pos_max(a, b) { if pos_lt(a, b) { b } else { a } }
+
+# Where text inserted at `a` ends.
+fn end_of(a, text) {
+    let parts = text.split("\n")
+    if len(parts) == 1 { [a[0], a[1] + len(text)] } else { [a[0] + len(parts) - 1, len(parts[-1])] }
+}
+
+fn is_word(c) { c.is_alpha() or c.is_digit() or c == "_" }
+
+# Visual column of `col` in `line` (tabs expand to the next multiple of TAB).
+fn vcol(line, col) {
+    if not line.contains("\t") { return col }
+    let v = 0
+    let i = 0
+    for ch in line.chars() {
+        if i >= col { break }
+        v = if ch == "\t" { (v / TAB + 1) * TAB } else { v + 1 }
+        i += 1
+    }
+    v + max(0, col - i)
+}
+
+# The character column at visual column `v` (nearest boundary).
+fn col_at(line, v) {
+    if not line.contains("\t") { return clamp(v, 0, len(line)) }
+    let x = 0
+    let i = 0
+    for ch in line.chars() {
+        let nx = if ch == "\t" { (x / TAB + 1) * TAB } else { x + 1 }
+        if v < (x + nx + 1) / 2 { return i }
+        x = nx
+        i += 1
+    }
+    i
+}
+
+# Leading whitespace of a line.
+fn indent_of(line) {
+    let i = 0
+    let n = len(line)
+    while i < n and (line[i] == " " or line[i] == "\t") { i += 1 }
+    line[0..i]
+}
+
+struct Buffer {
+    lines: list = [""]
+    path: str? = nil
+    name: str = "untitled"
+    lang: str = "text"
+    cur: list = [0, 0]
+    anchor: list? = nil          # the other end of the selection, nil when nothing is selected
+    goal: int? = nil             # visual column kept while moving up and down
+    undo_stack: list = []
+    redo_stack: list = []
+    version: int = 0
+    saved_version: int = 0
+    crlf: bool = false
+    scroll_top: float = 0.0      # first visible line (fractional while scrolling smoothly)
+    scroll_left: float = 0.0     # pixels
+    mtime: any = nil
+    hl: any = nil                # the Highlighter (set by the editor)
+    dirty_from: int = 0           # first line whose highlighting state may be stale
+    _last_kind: str = ""
+    _last_time: int = 0
+
+    fn dirty(self) { self.version != self.saved_version }
+    fn line_count(self) { len(self.lines) }
+    fn line(self, i) { self.lines[i] }
+    fn text(self) { self.lines.join(if self.crlf { "\r\n" } else { "\n" }) }
+
+    fn set_text(self, t) {
+        self.crlf = t.contains("\r\n")
+        let s = if self.crlf { t.replace("\r\n", "\n") } else { t }
+        self.lines = s.split("\n")
+        if len(self.lines) == 0 { self.lines = [""] }
+        self.dirty_from = 0
+        self.cur = [0, 0]
+        self.anchor = nil
+        self.undo_stack = []
+        self.redo_stack = []
+        self.version = 0
+        self.saved_version = 0
+    }
+
+    fn clamp_pos(self, p) {
+        let l = clamp(p[0], 0, len(self.lines) - 1)
+        [l, clamp(p[1], 0, len(self.lines[l]))]
+    }
+
+    # ---- selection ----
+    fn has_sel(self) { self.anchor != nil and not pos_eq(self.anchor, self.cur) }
+    fn sel(self) {
+        if not self.has_sel() { return [self.cur, self.cur] }
+        [pos_min(self.anchor, self.cur), pos_max(self.anchor, self.cur)]
+    }
+    fn sel_text(self) { let s = self.sel(); self.text_range(s[0], s[1]) }
+    fn clear_sel(self) { self.anchor = nil }
+    fn select(self, a, b) { self.anchor = self.clamp_pos(a); self.cur = self.clamp_pos(b); self.goal = nil }
+    fn select_all(self) { self.select([0, 0], [len(self.lines) - 1, len(self.lines[-1])]) }
+
+    # Moves the cursor; with `extend` the selection grows from where it was.
+    fn move_to(self, p, extend = false, keep_goal = false) {
+        if extend {
+            if self.anchor == nil { self.anchor = self.cur }
+        } else {
+            self.anchor = nil
+        }
+        self.cur = self.clamp_pos(p)
+        if not keep_goal { self.goal = nil }
+        self._last_kind = ""
+    }
+
+    fn text_range(self, a, b) {
+        if a[0] == b[0] { return self.lines[a[0]][a[1]..b[1]] }
+        let out = [self.lines[a[0]][a[1]..len(self.lines[a[0]])]]
+        for i in a[0] + 1..b[0] { out.push(self.lines[i]) }
+        out.push(self.lines[b[0]][0..b[1]])
+        out.join("\n")
+    }
+
+    # The raw edit: replaces [a, b) with text and returns the end of the inserted text.
+    fn _splice(self, a, b, text) {
+        self.dirty_from = min(self.dirty_from, a[0])
+        let head = self.lines[a[0]][0..a[1]]
+        let tail_line = self.lines[b[0]]
+        let tail = tail_line[b[1]..len(tail_line)]
+        let parts = text.split("\n")
+        let fresh = []
+        if len(parts) == 1 {
+            fresh = [head + parts[0] + tail]
+        } else {
+            fresh.push(head + parts[0])
+            for i in 1..len(parts) - 1 { fresh.push(parts[i]) }
+            fresh.push(parts[-1] + tail)
+        }
+        # replace lines a[0]..=b[0] with fresh
+        let before = self.lines[0..a[0]]
+        let after = self.lines[b[0] + 1..len(self.lines)]
+        if b[0] - a[0] == 0 and len(fresh) == 1 {
+            self.lines[a[0]] = fresh[0]
+        } else {
+            before.extend(fresh)
+            before.extend(after)
+            self.lines = before
+        }
+        end_of(a, text)
+    }
+
+    # An undoable replace of [a, b) with text. `kind` ("type", "delete", ...) lets consecutive
+    # small edits of the same kind merge into one undo step.
+    fn replace(self, a, b, text, kind = "edit") {
+        a = self.clamp_pos(a)
+        b = self.clamp_pos(b)
+        if pos_lt(b, a) { let t = a; a = b; b = t }
+        let old = self.text_range(a, b)
+        if old == text { return b }
+        let before = {"cur": self.cur, "anchor": self.anchor}
+        let e = self._splice(a, b, text)
+        let step = {"edits": [{"at": a, "old": old, "new": text}], "before": before, "after": nil, "kind": kind}
+        let now = millis()
+        let top = if len(self.undo_stack) > 0 { self.undo_stack[-1] } else { nil }
+        let mergeable = kind != "edit" and kind == self._last_kind and top != nil and top.kind == kind and
+                        now - self._last_time < MERGE_MS and not text.contains("\n")
+        if mergeable {
+            top.edits.push(step.edits[0])
+        } else {
+            self.undo_stack.push(step)
+            if len(self.undo_stack) > 1000 { self.undo_stack = self.undo_stack[1..len(self.undo_stack)] }
+        }
+        self.redo_stack = []
+        self._last_kind = kind
+        self._last_time = now
+        self.version += 1
+        e
+    }
+
+    # Ends the current merge run (the next edit starts a new undo step).
+    fn seal(self) { self._last_kind = "" }
+
+    # Several replaces as one undo step: edits are [a, b, text], applied from the end backwards
+    # so earlier positions stay valid. Returns nothing; callers set the cursor.
+    fn replace_many(self, edits, kind = "edit") {
+        if len(edits) == 0 { return }
+        # last position first
+        let sorted_edits = edits.sorted(|x| -(x[0][0] * 10000000 + x[0][1]))
+        let before = {"cur": self.cur, "anchor": self.anchor}
+        let rec = []
+        for ed in sorted_edits {
+            let old = self.text_range(ed[0], ed[1])
+            self._splice(ed[0], ed[1], ed[2])
+            rec.push({"at": ed[0], "old": old, "new": ed[2]})
+        }
+        self.undo_stack.push({"edits": rec, "before": before, "after": nil, "kind": kind})
+        self.redo_stack = []
+        self._last_kind = ""
+        self.version += 1
+    }
+
+    fn _after_edit(self) {
+        if len(self.undo_stack) > 0 { self.undo_stack[-1]["after"] = {"cur": self.cur, "anchor": self.anchor} }
+    }
+
+    fn undo(self) {
+        if len(self.undo_stack) == 0 { return false }
+        let step = self.undo_stack.pop()
+        let i = len(step.edits) - 1
+        while i >= 0 {
+            let ed = step.edits[i]
+            self._splice(ed.at, end_of(ed.at, ed.new), ed.old)
+            i -= 1
+        }
+        self.redo_stack.push(step)
+        self.cur = self.clamp_pos(step.before.cur)
+        self.anchor = if step.before.anchor != nil { self.clamp_pos(step.before.anchor) } else { nil }
+        self.version -= 1
+        self._last_kind = ""
+        true
+    }
+
+    fn redo(self) {
+        if len(self.redo_stack) == 0 { return false }
+        let step = self.redo_stack.pop()
+        let last = nil
+        for ed in step.edits { last = self._splice(ed.at, end_of(ed.at, ed.old), ed.new) }
+        self.undo_stack.push(step)
+        if step.after != nil {
+            self.cur = self.clamp_pos(step.after.cur)
+            self.anchor = if step.after.anchor != nil { self.clamp_pos(step.after.anchor) } else { nil }
+        } else {
+            self.cur = self.clamp_pos(last)
+            self.anchor = nil
+        }
+        self.version += 1
+        self._last_kind = ""
+        true
+    }
+
+    # ---- typing ----
+
+    # Inserts text at the cursor, replacing the selection.
+    fn insert(self, text, kind = "type") {
+        let s = self.sel()
+        let k = if self.has_sel() { "edit" } else { kind }
+        let e = self.replace(s[0], s[1], text, k)
+        self.cur = e
+        self.anchor = nil
+        self.goal = nil
+        self._after_edit()
+    }
+
+    # Enter: a new line keeping the indentation, one level deeper after an opening bracket.
+    fn newline(self) {
+        let line = self.lines[self.cur[0]]
+        let ind = indent_of(line)
+        let s = self.sel()
+        let left = line[0..s[0][1]].rstrip()
+        let right_line = self.lines[s[1][0]]
+        let right = right_line[s[1][1]..len(right_line)].strip()
+        let unit = if ind.contains("\t") { "\t" } else { " " * TAB }
+        let opens = len(left) > 0 and (left.ends_with("{") or left.ends_with("[") or left.ends_with("(") or left.ends_with(":"))
+        if opens and len(right) > 0 and (right[0] == "}" or right[0] == "]" or right[0] == ")") {
+            # between a pair: open a block with the closer on its own line
+            let e = self.replace(s[0], s[1], "\n" + ind + unit + "\n" + ind, "edit")
+            self.cur = [s[0][0] + 1, len(ind) + len(unit)]
+            self.anchor = nil
+        } else {
+            self.insert("\n" + ind + (if opens { unit } else { "" }), "edit")
+        }
+        self.seal()
+        self._after_edit()
+    }
+
+    fn backspace(self, word = false) {
+        if self.has_sel() { self.insert("", "edit"); return }
+        let c = self.cur
+        if c[1] == 0 and c[0] == 0 { return }
+        let line = self.lines[c[0]]
+        let a = [c[0], c[1] - 1]
+        if c[1] == 0 {
+            a = [c[0] - 1, len(self.lines[c[0] - 1])]
+        } elif word {
+            a = [c[0], self._word_left(line, c[1])]
+        } elif indent_of(line) == line[0..c[1]] and len(line[0..c[1]]) > 0 and not line[0..c[1]].contains("\t") {
+            # in leading spaces: back to the previous tab stop
+            let v = c[1]
+            a = [c[0], max(0, ((v - 1) / TAB) * TAB)]
+        } else {
+            # delete an empty auto-closed pair as one
+            let pairs = {"(": ")", "[": "]", "{": "}", "\"": "\"", "'": "'"}
+            let ch = line[c[1] - 1]
+            if c[1] < len(line) and pairs.get(ch) == line[c[1]] {
+                self.cur = self.replace(a, [c[0], c[1] + 1], "", "delete")
+                self.cur = a
+                self.anchor = nil
+                self._after_edit()
+                return
+            }
+        }
+        self.replace(a, c, "", "delete")
+        self.cur = a
+        self.anchor = nil
+        self.goal = nil
+        self._after_edit()
+    }
+
+    fn delete(self, word = false) {
+        if self.has_sel() { self.insert("", "edit"); return }
+        let c = self.cur
+        let line = self.lines[c[0]]
+        let b = [c[0], c[1] + 1]
+        if c[1] >= len(line) {
+            if c[0] >= len(self.lines) - 1 { return }
+            b = [c[0] + 1, 0]
+        } elif word {
+            b = [c[0], self._word_right(line, c[1])]
+        }
+        self.replace(c, b, "", "forward-delete")
+        self.anchor = nil
+        self._after_edit()
+    }
+
+    # ---- word and line motions ----
+    fn _word_left(self, line, col) {
+        let i = col
+        while i > 0 and (line[i - 1] == " " or line[i - 1] == "\t") { i -= 1 }
+        if i > 0 and is_word(line[i - 1]) {
+            while i > 0 and is_word(line[i - 1]) { i -= 1 }
+        } elif i > 0 {
+            let k = i - 1
+            while i > 0 and not is_word(line[i - 1]) and line[i - 1] != " " and line[i - 1] != "\t" { i -= 1 }
+        }
+        i
+    }
+    fn _word_right(self, line, col) {
+        let n = len(line)
+        let i = col
+        if i < n and is_word(line[i]) {
+            while i < n and is_word(line[i]) { i += 1 }
+        } elif i < n and line[i] != " " and line[i] != "\t" {
+            while i < n and not is_word(line[i]) and line[i] != " " and line[i] != "\t" { i += 1 }
+        }
+        while i < n and (line[i] == " " or line[i] == "\t") { i += 1 }
+        i
+    }
+
+    fn left(self, extend = false, word = false) {
+        let c = self.cur
+        if not extend and self.has_sel() { self.move_to(self.sel()[0]); return }
+        if c[1] > 0 {
+            self.move_to([c[0], if word { self._word_left(self.lines[c[0]], c[1]) } else { c[1] - 1 }], extend)
+        } elif c[0] > 0 {
+            self.move_to([c[0] - 1, len(self.lines[c[0] - 1])], extend)
+        }
+    }
+    fn right(self, extend = false, word = false) {
+        let c = self.cur
+        if not extend and self.has_sel() { self.move_to(self.sel()[1]); return }
+        let line = self.lines[c[0]]
+        if c[1] < len(line) {
+            self.move_to([c[0], if word { self._word_right(line, c[1]) } else { c[1] + 1 }], extend)
+        } elif c[0] < len(self.lines) - 1 {
+            self.move_to([c[0] + 1, 0], extend)
+        }
+    }
+    fn vertical(self, delta, extend = false) {
+        let c = self.cur
+        let g = if self.goal != nil { self.goal } else { vcol(self.lines[c[0]], c[1]) }
+        let l = c[0] + delta
+        if l < 0 { self.move_to([0, 0], extend); return }
+        if l > len(self.lines) - 1 { let last = len(self.lines) - 1; self.move_to([last, len(self.lines[last])], extend); return }
+        self.move_to([l, col_at(self.lines[l], g)], extend, true)
+        self.goal = g
+    }
+    # Home: first non-blank character, then column 0.
+    fn home(self, extend = false) {
+        let c = self.cur
+        let ind = len(indent_of(self.lines[c[0]]))
+        self.move_to([c[0], if c[1] == ind { 0 } else { ind }], extend)
+    }
+    fn end(self, extend = false) { self.move_to([self.cur[0], len(self.lines[self.cur[0]])], extend) }
+    fn doc_start(self, extend = false) { self.move_to([0, 0], extend) }
+    fn doc_end(self, extend = false) { let l = len(self.lines) - 1; self.move_to([l, len(self.lines[l])], extend) }
+
+    # The word around a position, as [start, end] columns.
+    fn word_at(self, p) {
+        let line = self.lines[p[0]]
+        let a = p[1]
+        let b = p[1]
+        if a < len(line) and not is_word(line[a]) and (a == 0 or not is_word(line[a - 1])) {
+            return [a, min(a + 1, len(line))]
+        }
+        while a > 0 and is_word(line[a - 1]) { a -= 1 }
+        while b < len(line) and is_word(line[b]) { b += 1 }
+        [a, b]
+    }
+    fn select_word(self, p) { let w = self.word_at(p); self.select([p[0], w[0]], [p[0], w[1]]) }
+    fn select_line(self, l) {
+        if l >= len(self.lines) - 1 { self.select([l, 0], [l, len(self.lines[l])]) } else { self.select([l, 0], [l + 1, 0]) }
+    }
+
+    # ---- line commands ----
+    fn _sel_lines(self) {
+        let s = self.sel()
+        let last = if s[1][1] == 0 and s[1][0] > s[0][0] { s[1][0] - 1 } else { s[1][0] }
+        [s[0][0], last]
+    }
+
+    fn indent(self, unit = "    ") {
+        if not self.has_sel() or self.sel()[0][0] == self.sel()[1][0] and not self._whole_line_sel() {
+            if self.has_sel() { self.insert(unit, "edit"); return }
+            let c = self.cur
+            let v = vcol(self.lines[c[0]], c[1])
+            let pad = if unit == "\t" { "\t" } else { " " * (TAB - v % TAB) }
+            self.insert(pad, "type")
+            return
+        }
+        let r = self._sel_lines()
+        let edits = []
+        for l in r[0]..=r[1] { if len(self.lines[l]) > 0 { edits.push([[l, 0], [l, 0], unit]) } }
+        let a = self.anchor
+        let c = self.cur
+        self.replace_many(edits)
+        let shift = |p| if p[1] > 0 or len(self.lines[p[0]]) > 0 and p[0] >= r[0] and p[0] <= r[1] { [p[0], p[1] + len(unit)] } else { p }
+        self.anchor = shift(a)
+        self.cur = shift(c)
+        self._after_edit()
+    }
+    fn _whole_line_sel(self) { let s = self.sel(); s[0][1] == 0 and (s[1][1] == 0 or s[1][1] == len(self.lines[s[1][0]])) }
+
+    fn outdent(self) {
+        let r = self._sel_lines()
+        let edits = []
+        let removed = {}
+        for l in r[0]..=r[1] {
+            let line = self.lines[l]
+            let n = 0
+            if len(line) > 0 and line[0] == "\t" { n = 1 } else { while n < TAB and n < len(line) and line[n] == " " { n += 1 } }
+            if n > 0 { edits.push([[l, 0], [l, n], ""]); removed[str(l)] = n }
+        }
+        if len(edits) == 0 { return }
+        let fix = |p| { if p == nil { return nil }; let n = removed.get(str(p[0]), 0); [p[0], max(0, p[1] - n)] }
+        let a = fix(self.anchor)
+        let c = fix(self.cur)
+        self.replace_many(edits)
+        self.anchor = a
+        self.cur = c
+        self._after_edit()
+    }
+
+    # Comments or uncomments the selected lines with `prefix` ("# ", "// ").
+    fn toggle_comment(self, prefix) {
+        if prefix == nil { return }
+        let r = self._sel_lines()
+        let bare = prefix.rstrip()
+        let all = true
+        let min_ind = 999999
+        for l in r[0]..=r[1] {
+            let line = self.lines[l]
+            if line.strip() == "" { continue }
+            let ind = len(indent_of(line))
+            min_ind = min(min_ind, ind)
+            if not line[ind..len(line)].starts_with(bare) { all = false }
+        }
+        if min_ind == 999999 { return }
+        let edits = []
+        for l in r[0]..=r[1] {
+            let line = self.lines[l]
+            if line.strip() == "" { continue }
+            if all {
+                let ind = len(indent_of(line))
+                let n = if line[ind..len(line)].starts_with(prefix) { len(prefix) } else { len(bare) }
+                edits.push([[l, ind], [l, ind + n], ""])
+            } else {
+                edits.push([[l, min_ind], [l, min_ind], prefix])
+            }
+        }
+        let c = self.cur
+        let a = self.anchor
+        self.replace_many(edits)
+        let d = if all { -len(prefix) } else { len(prefix) }
+        self.cur = self.clamp_pos([c[0], max(0, c[1] + d)])
+        self.anchor = if a != nil { self.clamp_pos([a[0], max(0, a[1] + d)]) } else { nil }
+        self._after_edit()
+    }
+
+    fn duplicate_lines(self) {
+        let r = self._sel_lines()
+        let block = self.lines[r[0]..r[1] + 1].join("\n")
+        let c = self.cur
+        let a = self.anchor
+        self.replace([r[1], len(self.lines[r[1]])], [r[1], len(self.lines[r[1]])], "\n" + block, "edit")
+        let n = r[1] - r[0] + 1
+        self.cur = [c[0] + n, c[1]]
+        self.anchor = if a != nil { [a[0] + n, a[1]] } else { nil }
+        self._after_edit()
+    }
+
+    fn move_lines(self, delta) {
+        let r = self._sel_lines()
+        if delta < 0 and r[0] == 0 { return }
+        if delta > 0 and r[1] >= len(self.lines) - 1 { return }
+        let block = self.lines[r[0]..r[1] + 1]
+        let c = self.cur
+        let a = self.anchor
+        if delta < 0 {
+            let above = self.lines[r[0] - 1]
+            let fresh = block.copy()
+            fresh.push(above)
+            self.replace([r[0] - 1, 0], [r[1], len(self.lines[r[1]])], fresh.join("\n"), "edit")
+        } else {
+            let below = self.lines[r[1] + 1]
+            let fresh = [below]
+            fresh.extend(block)
+            self.replace([r[0], 0], [r[1] + 1, len(self.lines[r[1] + 1])], fresh.join("\n"), "edit")
+        }
+        self.cur = [c[0] + delta, c[1]]
+        self.anchor = if a != nil { [a[0] + delta, a[1]] } else { nil }
+        self._after_edit()
+    }
+
+    fn delete_lines(self) {
+        let r = self._sel_lines()
+        let a = [r[0], 0]
+        let b = if r[1] < len(self.lines) - 1 { [r[1] + 1, 0] } else { [r[1], len(self.lines[r[1]])] }
+        if r[1] == len(self.lines) - 1 and r[0] > 0 { a = [r[0] - 1, len(self.lines[r[0] - 1])] }
+        self.replace(a, b, "", "edit")
+        self.cur = self.clamp_pos([r[0], self.cur[1]])
+        self.anchor = nil
+        self._after_edit()
+    }
+
+    # ---- search ----
+
+    # The next match of `q` at or after `from` (wrapping), as [start, end] positions, or nil.
+    fn find(self, q, from, case = false, backwards = false) {
+        if q == "" or q.contains("\n") { return nil }
+        let needle = if case { q } else { q.lower() }
+        let n = len(self.lines)
+        if not backwards {
+            for k in 0..=n {
+                let l = (from[0] + k) % n
+                let line = if case { self.lines[l] } else { self.lines[l].lower() }
+                let start = if k == 0 { from[1] } else { 0 }
+                if k == n { if from[1] == 0 { break }; line = line[0..min(len(line), from[1] + len(needle))] }
+                let rest = line[start..len(line)]
+                let i = rest.find(needle)
+                if i >= 0 { return [[l, start + i], [l, start + i + len(needle)]] }
+            }
+        } else {
+            for k in 0..=n {
+                let l = (from[0] - k + n * 2) % n
+                let line = if case { self.lines[l] } else { self.lines[l].lower() }
+                let limit = if k == 0 { from[1] } else { len(line) }
+                let best = -1
+                let i = 0
+                loop {
+                    let rest = line[i..len(line)]
+                    let j = rest.find(needle)
+                    if j < 0 or i + j + len(needle) > limit { break }
+                    best = i + j
+                    i = i + j + 1
+                }
+                if best >= 0 { return [[l, best], [l, best + len(needle)]] }
+            }
+        }
+        nil
+    }
+
+    # Every match on line `l` as [start, end] columns.
+    fn matches_in_line(self, l, q, case = false) {
+        let out = []
+        if q == "" { return out }
+        let line = if case { self.lines[l] } else { self.lines[l].lower() }
+        let needle = if case { q } else { q.lower() }
+        if not line.contains(needle) { return out }
+        let i = 0
+        loop {
+            let j = line[i..len(line)].find(needle)
+            if j < 0 { break }
+            out.push([i + j, i + j + len(needle)])
+            i = i + j + max(1, len(needle))
+            if i >= len(line) { break }
+        }
+        out
+    }
+
+    fn count_matches(self, q, case = false) {
+        if q == "" { return 0 }
+        let n = 0
+        for l in 0..len(self.lines) { n += len(self.matches_in_line(l, q, case)) }
+        n
+    }
+
+    fn replace_all(self, q, with, case = false) {
+        let edits = []
+        for l in 0..len(self.lines) {
+            for m in self.matches_in_line(l, q, case) { edits.push([[l, m[0]], [l, m[1]], with]) }
+        }
+        if len(edits) == 0 { return 0 }
+        self.replace_many(edits)
+        self.cur = self.clamp_pos(self.cur)
+        self.anchor = nil
+        self._after_edit()
+        len(edits)
+    }
+
+    # The bracket matching the one at or just before the cursor: [pos, match] or nil.
+    fn bracket_pair(self) {
+        let opens = "([{"
+        let closes = ")]}"
+        let c = self.cur
+        let line = self.lines[c[0]]
+        let cands = []
+        if c[1] < len(line) { cands.push(c[1]) }
+        if c[1] > 0 { cands.push(c[1] - 1) }
+        for i in cands {
+            let ch = line[i]
+            let o = opens.find(ch)
+            let k = closes.find(ch)
+            if o >= 0 { let m = self._scan([c[0], i], ch, closes[o], 1); if m != nil { return [[c[0], i], m] } }
+            if k >= 0 { let m = self._scan([c[0], i], ch, opens[k], -1); if m != nil { return [[c[0], i], m] } }
+        }
+        nil
+    }
+    fn _scan(self, p, me, other, dir) {
+        let depth = 0
+        let l = p[0]
+        let i = p[1]
+        let budget = 20000
+        loop {
+            let line = self.lines[l]
+            while i >= 0 and i < len(line) {
+                let ch = line[i]
+                if ch == me { depth += 1 } elif ch == other { depth -= 1; if depth == 0 { return [l, i] } }
+                i += dir
+                budget -= 1
+                if budget <= 0 { return nil }
+            }
+            l += dir
+            if l < 0 or l >= len(self.lines) { return nil }
+            i = if dir > 0 { 0 } else { len(self.lines[l]) - 1 }
+        }
+    }
+}

@@ -1,0 +1,55 @@
+# Builds .RAV IDE and its tulpa-ui App for command-line arguments (main.rav and the tests).
+
+import "tulpa-ui" as ui
+from "edit/editor" import Editor, abs_path
+from "ide" import Ide
+from "ide_view" import view
+
+const VERSION = "0.1.0"
+
+fn make_ide(args, width = 1200, height = 700, home = nil) {
+    let ed = Editor()
+    let ide = Ide()
+    let app = ui.App(view: || view(ide), title: ".RAV IDE", width: width, height: height,
+                     on_key: |e| ide.on_key(e), on_close: || ide.request_quit(), on_tick: |now| ide.tick(now))
+    ed.app = app
+    ide.app = app
+    let files = []
+    for a in args {
+        if a == "--version" { print(f"ravide {VERSION}"); exit(0) }
+        if a == "--help" or a == "-h" {
+            print("usage: ravide [PROJECT-FOLDER | FILE[:LINE[:COL]]]...")
+            exit(0)
+        }
+        files.push(a)
+    }
+    for a in files {
+        let path = a
+        let line = nil
+        let col = nil
+        let parts = a.split(":")
+        if len(parts) >= 2 and not os::exists(a) {
+            try { line = int(parts[1]); path = parts[0] } catch e { }
+            if len(parts) >= 3 { try { col = int(parts[2]) } catch e { } }
+        }
+        let p = abs_path(path)
+        if os::is_dir(p) { ed.root = p; ed.expanded[p] = true } else { ed.open(p, line, col) }
+    }
+    if len(files) == 0 {
+        # started from the dock: work in the user's Documents, not in the IDE's own folder
+        if home == nil { home = proc::env("HOME", "") }
+        if home != "" and os::is_dir(home + "/Documents") { ed.root = home + "/Documents" }
+        elif home != "" and os::is_dir(home) { ed.root = home }
+        if ed.root != "" { ed.expanded[ed.root] = true }
+    }
+    if len(ed.buffers) == 0 {
+        # a project folder opens on its entry file
+        let entry = ""
+        for name in ["main.rav", "src/main.rav"] {
+            if entry == "" and os::is_file(ed.root + "/" + name) { entry = ed.root + "/" + name }
+        }
+        if entry != "" { ed.open(entry, nil, nil) } else { ed.new_buffer() }
+    }
+    ide.attach(ed)
+    [ide, app]
+}

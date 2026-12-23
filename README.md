@@ -49,6 +49,15 @@ The bundled **Morty** project rewrites the
 <img src="docs/screenshots/03_vcd.png" width="49%"> <img src="docs/screenshots/04_machines.png" width="49%">
 </p>
 
+## On SephOS
+
+[`sephos/`](sephos/README.md) is .RAV IDE written entirely in Tulpa on tulpa-ui, for SephOS and its
+Tulpa kernel: Tulpa Edit's editor with the activity bar, explorer, project search, run
+configurations, problems, the Tulpa terminal, the waveform viewer and state-machine diagrams. It is
+the second icon on the SephOS dock.
+
+![.RAV IDE on SephOS](docs/screenshots/sephos-ravide.png)
+
 ## Morty, reimagined in Tulpa
 
 The original project combined:
