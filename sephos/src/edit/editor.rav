@@ -514,6 +514,7 @@ struct Editor {
         match o.kind {
             "palette" => { if item != nil { self.close_overlay(); item.run() } },
             "confirm" => { if item != nil { self.close_overlay(); item.run() } },
+            "ravcmd" => { if item != nil { self.close_overlay(); item.run() } },
             "quick" => { if item != nil { self.close_overlay(); self.open(item.path) } },
             "goto" => {
                 let parts = q.replace(",", ":").split(":")

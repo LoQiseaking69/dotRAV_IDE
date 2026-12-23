@@ -4,16 +4,20 @@ import "tulpa-ui" as ui
 from "edit/editor" import Editor, abs_path
 from "ide" import Ide
 from "ide_view" import view
+from "edit/view" import T
+from "theme" import apply_editor_theme
 
 const VERSION = "0.1.0"
 
 fn make_ide(args, width = 1200, height = 700, home = nil) {
+    apply_editor_theme(T)
     let ed = Editor()
     let ide = Ide()
     let app = ui.App(view: || view(ide), title: ".RAV IDE", width: width, height: height,
                      on_key: |e| ide.on_key(e), on_close: || ide.request_quit(), on_tick: |now| ide.tick(now))
     ed.app = app
     ide.app = app
+    if home == nil { home = proc::env("HOME", "") }
     let files = []
     for a in args {
         if a == "--version" { print(f"ravide {VERSION}"); exit(0) }
@@ -37,10 +41,16 @@ fn make_ide(args, width = 1200, height = 700, home = nil) {
     }
     if len(files) == 0 {
         # started from the dock: work in the user's Documents, not in the IDE's own folder
-        if home == nil { home = proc::env("HOME", "") }
         if home != "" and os::is_dir(home + "/Documents") { ed.root = home + "/Documents" }
         elif home != "" and os::is_dir(home) { ed.root = home }
         if ed.root != "" { ed.expanded[ed.root] = true }
+    }
+    if len(files) == 1 and len(ed.buffers) == 1 and ed.buf().path != nil and ed.root == proc::cwd() {
+        # one file opened from elsewhere: its folder is the project
+        let d = ed.buf().path
+        let i = len(d) - 1
+        while i > 0 and d[i] != "/" { i -= 1 }
+        if i > 0 { ed.root = d[0..i]; ed.expanded[ed.root] = true }
     }
     if len(ed.buffers) == 0 {
         # a project folder opens on its entry file
@@ -50,6 +60,18 @@ fn make_ide(args, width = 1200, height = 700, home = nil) {
         }
         if entry != "" { ed.open(entry, nil, nil) } else { ed.new_buffer() }
     }
-    ide.attach(ed)
+    let src = _src_dir()
+    ide.attach(ed, home, src)
     [ide, app]
 }
+
+# this program's src/ folder, where ai_worker.rav lives
+fn _src_dir() {
+    let here = proc::env("RAVIDE_HOME", "")
+    if here != "" and os::is_file(here + "/src/ai_worker.rav") { return here + "/src" }
+    for d in [proc::cwd() + "/src", proc::cwd() + "/sephos/src", "/usr/lib/ravide/src"] {
+        if os::is_file(d + "/ai_worker.rav") { return d }
+    }
+    proc::cwd() + "/src"
+}
+

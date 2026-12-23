@@ -10,4 +10,4 @@ import "tulpa-ui-desktop" as desktop
 from "src/app" import make_ide
 
 let made = make_ide(ARGS)
-made[1].run(desktop.Window(background: "#0b0f15"))
+made[1].run(desktop.Window(background: "#0a0d12"))

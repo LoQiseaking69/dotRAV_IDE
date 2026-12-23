@@ -1,0 +1,102 @@
+# Tulpa AI requests, run as a child process so the IDE never waits on the network.
+#
+#   tulpa ai_worker.rav            (reads one JSON request on stdin)
+#
+# The request is {"endpoint", "key", "path", "body"}: the key comes on stdin, never in argv, so
+# other programs can't read it from the process list. Each event of the answer is printed as one
+# line of JSON, then "[END]". Errors are printed as {"type": "error", "message": ...} with the key
+# taken out of the text.
+#
+# Tulpa's net::fetch returns a whole response, so the IDE gets an answer's events together when it
+# is done, not word by word.
+
+const MAX_MESSAGE_CHARS = 60000
+
+fn redact(s, key) { if key != "" { str(s).replace(key, "tlp_…") } else { str(s) } }
+
+fn out(ev) { print(json::encode(ev)) }
+
+fn fail(msg, key) {
+    out({"type": "error", "message": redact(msg, key)[0..500]})
+    print("[END]")
+    exit(0)
+}
+
+# "https://host[/path]" with no user, query or fragment; plain http only for this machine
+fn check_endpoint(url) {
+    let u = url.strip()
+    while u.ends_with("/") { u = u[0..len(u) - 1] }
+    let scheme = ""
+    let rest = ""
+    if u.starts_with("https://") { scheme = "https"; rest = u[8..len(u)] }
+    elif u.starts_with("http://") { scheme = "http"; rest = u[7..len(u)] }
+    else { return nil }
+    if rest == "" or rest.contains("@") or rest.contains("?") or rest.contains("#") { return nil }
+    let host = rest.split("/")[0].split(":")[0].lower()
+    if scheme == "http" and host != "localhost" and host != "127.0.0.1" { return nil }
+    u
+}
+
+fn http_error(status, text) {
+    let detail = ""
+    try {
+        let j = json::decode(text)
+        detail = str(j.get("detail") or j.get("error") or j.get("message") or "")
+    } catch e { }
+    let base = match status {
+        401 => "The API key was rejected (401). Check the key in Tulpa AI settings.",
+        403 => "Your plan does not allow this (403).",
+        429 => "Rate limit or daily quota reached (429).",
+        503 => "Tulpa AI has no model loaded right now (503); try again shortly.",
+        _ => f"HTTP {status}",
+    }
+    if detail != "" and status != 401 { f"{base} {detail}" } else { base }
+}
+
+let line = ""
+try { line = input() } catch e { fail("no request on stdin", "") }
+let req = nil
+try { req = json::decode(line) } catch e { fail("the request isn't JSON", "") }
+let key = str(req.get("key") or "")
+if key == "" { fail("No Tulpa AI API key. Add it in Tulpa AI settings (the gear in the chat).", "") }
+let base = check_endpoint(str(req.get("endpoint") or ""))
+if base == nil { fail("The Tulpa AI endpoint must be an https:// address (http only for localhost).", key) }
+let path = str(req.get("path") or "/v1/chat/completions")
+if not (path == "/v1/chat/completions" or path == "/v1/models" or path == "/v1/agent/runs") { fail("unknown Tulpa AI path", key) }
+let body = req.get("body")
+let headers = {"Authorization": f"Bearer {key}", "User-Agent": "RAVIDE-SephOS-TulpaAI/1",
+               "Accept": if path == "/v1/models" { "application/json" } else { "text/event-stream" }}
+let opts = {"method": if path == "/v1/models" { "GET" } else { "POST" }, "headers": headers, "redirects": 0}
+if body != nil {
+    headers["Content-Type"] = "application/json"
+    opts["body"] = json::encode(body)
+}
+let r = nil
+try { r = net::fetch(base + path, opts) } catch e { fail(f"Can't reach Tulpa AI at {base}: {e}", key) }
+# a redirect would carry the key to wherever it points, so none is followed
+if r.status >= 300 and r.status < 400 { fail(f"Tulpa AI answered with a redirect ({r.status}), which isn't followed.", key) }
+if r.status != 200 { fail(http_error(r.status, r.text), key) }
+if path == "/v1/models" {
+    try { out({"type": "models", "data": json::decode(r.text)}) } catch e { fail("Tulpa AI returned invalid JSON", key) }
+    print("[END]")
+    exit(0)
+}
+# server-sent events: "data: {...}" lines, a blank line between events
+let data = []
+for raw in (r.text + "\n\n").split("\n") {
+    let s = raw.replace("\r", "")
+    if s.starts_with("data:") { data.push(s[5..len(s)].strip()); continue }
+    if s == "" and len(data) > 0 {
+        let payload = "\n".join(data)
+        data = []
+        if payload == "[DONE]" { break }
+        try {
+            let ev = json::decode(payload)
+            if type(ev) == "dict" {
+                if ev.get("type") == "error" { fail(str(ev.get("message") or ev.get("detail") or "error"), key) }
+                out(ev)
+            }
+        } catch e { }
+    }
+}
+print("[END]")

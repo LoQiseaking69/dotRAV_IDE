@@ -7,7 +7,13 @@ const KINDS = {
     "run": "Run", "cosim": "Run (simulator)", "test": "Run tests", "check": "Check",
     "verify": "Verify contracts", "prove": "Prove contracts", "bundle": "Bundle executable",
     "bytecode": "Show bytecode", "graph": "State-machine diagrams", "ast": "Syntax tree",
+    "native": "Run natively", "build": "Build native object", "firmware": "Build firmware",
+    "fwvm": "Run on the firmware VM", "new": "New firmware project", "deploy": "Deploy to board",
+    "link_graph": "Tulpa Link network", "link_bridge": "Link bridge to board",
 }
+
+# Kinds that need a C compiler (the native build), which SephOS doesn't have yet
+const NATIVE_KINDS = ["native", "build", "firmware", "fwvm", "deploy"]
 
 fn kind_label(k) { KINDS.get(k, k) }
 
@@ -63,12 +69,56 @@ fn file_configs(path) {
 # MuJoCo simulator isn't on SephOS, so its cosim::connect() reports that.
 fn config_argv(c) {
     let k = c.kind
-    if k == "run" or k == "cosim" { return ["run", c.file] + c.args }
-    if k == "bundle" {
-        let out = c.file
-        if out.ends_with(".rav") { out = out[0..len(out) - 4] }
-        return ["bundle", c.file, "-o", out]
+    let f = c.file
+    let stem = if f.ends_with(".rav") { f[0..len(f) - 4] } else { f }
+    if k == "run" or k == "cosim" { return ["run", f] + c.args }
+    if k == "bundle" { return ["bundle", f, "-o", stem] }
+    if k == "prove" { return ["prove", "--json"] + c.args + [f] }
+    if k == "native" { return ["build", f, "--target", "sim", "--exe", "-o", stem + ".native"] }
+    if k == "build" { return ["build", f, "--target", c.get("target", "linux"), "-o", stem + ".o"] }
+    if k == "firmware" { return ["build", f, "--target", c.get("target", "rp2040"), "-o", stem + "." + c.get("target", "rp2040") + ".o"] }
+    if k == "fwvm" { return ["build", f, "--target", "sim", "--dynamic", "--exe", "-o", stem + ".fwvm"] }
+    if k == "new" { return ["new", c.get("dir", stem), "--board", c.get("target", "rp2040")] }
+    if k == "deploy" { return ["deploy", c.get("dir", _parent(f))] + c.args }
+    if k == "link_graph" { return ["link", "graph", "--for", "3"] }
+    if k == "link_bridge" { return ["link", "bridge", c.get("port", "/dev/ttyACM0")] }
+    [k, f] + c.args
+}
+
+fn _parent(p) {
+    let i = len(p) - 1
+    while i > 0 and p[i] != "/" { i -= 1 }
+    if i > 0 { p[0..i] } else { "/" }
+}
+
+# The executable a native run leaves behind, run straight after a successful build
+fn native_output(c) {
+    let f = c.file
+    let stem = if f.ends_with(".rav") { f[0..len(f) - 4] } else { f }
+    if c.kind == "native" { return stem + ".native" }
+    if c.kind == "fwvm" { return stem + ".fwvm" }
+    nil
+}
+
+# Projects under a folder: each child folder (and the folder itself) that has ravide.json,
+# hermisim.json or tulpa.json, with its name and description
+fn find_projects(root) {
+    let out = []
+    let dirs = [root]
+    try { for n in os::list_dir(root).sorted() { if not n.starts_with(".") and os::is_dir(_join(root, n)) { dirs.push(_join(root, n)) } } } catch e { }
+    for d in dirs {
+        let p = load_project(d)
+        let desc = p.description
+        if p.file == nil and os::is_file(_join(d, "tulpa.json")) {
+            try {
+                let j = json::decode(read_file(_join(d, "tulpa.json")))
+                p["name"] = j.get("name", p.name)
+                desc = j.get("description", "")
+                p["file"] = _join(d, "tulpa.json")
+            } catch e { }
+        }
+        if p.file == nil and not os::is_file(_join(d, "main.rav")) { continue }
+        out.push({"name": p.name, "dir": d, "description": desc, "configs": len(p.configs)})
     }
-    if k == "prove" { return ["prove"] + c.args + [c.file] }
-    [k, c.file] + c.args
+    out
 }

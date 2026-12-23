@@ -5,29 +5,38 @@ The SephOS version of .RAV IDE, written entirely in Tulpa on
 window system with no Python, Qt or Linux desktop underneath. Open it from the second icon on
 the SephOS dock.
 
-![.RAV IDE on SephOS](../docs/screenshots/sephos-ravide.png)
+![.RAV IDE on SephOS: Welcome](../docs/screenshots/sephos-welcome.png)
+
+![.RAV IDE on SephOS: Morty open, with the Tulpa AI panel](../docs/screenshots/sephos-editor-ai.png)
 
 ## What it has
 
 | | |
 |---|---|
-| **Editor** | Tulpa Edit's editor: tabs, undo and redo, find and replace, the command palette, Tulpa highlighting (and a dozen other languages), bracket pairing. |
-| **Activity bar** | Explorer, Search, Run and Machines, with the terminal and problems at the bottom. Click the active icon to fold the side bar. |
-| **Project search** | Find in files across the project, with match case and an include glob such as `*.rav`. |
-| **Run configurations** | The project's own from `ravide.json` (or `hermisim.json`), plus Run, Test, Check, Prove, Verify, Bundle and Graph for the open file. Output streams into the panel. |
-| **Problems** | Check, Prove, Verify and Test results become a list of problems, and each opens at its line. |
-| **Tulpa terminal** | A live `tulpa repl`. `$ check main.rav` runs a tulpa command, `! cmd` runs a program, and the arrow keys walk the history. |
-| **Waveform viewer** | A `.vcd` file opens as waveforms, with zoom, fit, a cursor and bus values in hex. |
-| **State machines** | `tulpa graph` of the open file drawn as diagrams, one lane per machine. |
+| **Welcome** | The .RAV IDE mark, the Tulpa version, the projects in `~/Documents` as cards (one-line rows on a small window), recent files and the main keys. |
+| **Menus and palette** | File, Edit, View, Run, Simulator, Tulpa AI and Help, every entry with its key. `Ctrl+Shift+P` searches and runs any command, the same list as the menus. |
+| **Tool bar** | The run target, Run and Stop, Test, Verify, Prove, Check, Native, Firmware, Bundle and Diagram. |
+| **Editor** | Tulpa Edit's editor: tabs, undo and redo, find and replace, Tulpa highlighting (and a dozen other languages), bracket pairing; breadcrumbs with the symbol under the cursor. |
+| **Side bar** | Explorer with an Outline of the file (constants, functions, structs, machines and their states, tests), Search in files, Run targets, Machines. `Ctrl+Shift+O` goes to a symbol. |
+| **Run targets** | The project's own from `ravide.json` (or `hermisim.json`), and every kind the original has: run, co-sim, test, check, verify, prove, bundle, graph, native, build, firmware, firmware VM, new project, deploy, link graph and bridge. Output streams into the console, with a filter. |
+| **Proofs** | `tulpa prove --json` fills the Proofs panel; refuted contracts become problems that open at their line. |
+| **Problems** | Check, Prove, Verify and Test results, each opening at its line. |
+| **Tulpa terminal** | A live `tulpa repl`; `Ctrl+Enter` in the editor sends the selection to it. |
+| **Tulpa AI** | A chat on the right (`Ctrl+Alt+B`) that talks to the Tulpa AI service, streams the answer in and can attach the open file or the selection. Code blocks have Copy and Insert. Your API key is set with the gear and kept in `~/.config/ravide/tulpa-ai.json`, readable by you only. |
+| **Waveforms and diagrams** | A `.vcd` opens as waveforms with zoom and bus values; `tulpa graph` draws each state machine as a graph of its states and transitions. |
+| **Layout** | Drag the splitters; the side bar, bottom panel and Tulpa AI panel and their sizes come back next time. View > Reset Layout puts them back. |
 
-Not yet on SephOS: the MuJoCo co-simulator (a co-sim configuration runs the program on its own), the
-language server, Tulpa AI and the firmware VM.
+Native builds need clang, which SephOS doesn't have yet, so Native and Build say so instead of failing.
+Still to come on SephOS: the Tulpa physics engine in place of MuJoCo, the language server, packages,
+telemetry and network views, and Tulpa AI agent modes.
 
 ## Keys
 
+`Ctrl+Shift+P` commands · `Ctrl+P` go to file · `Ctrl+Shift+O` go to symbol ·
 `Ctrl+Shift+E` Explorer · `Ctrl+Shift+F` Search · `Ctrl+Shift+R` Run · `Ctrl+Shift+M` Machines ·
 `Ctrl+B` side bar · `Ctrl+J` bottom panel · ``Ctrl+` `` terminal · `Ctrl+Shift+U` problems ·
-`F5` run the selected configuration · `Ctrl+F5` run this file · `Ctrl+Shift+T` test · `F7` check ·
+`Ctrl+Alt+B` Tulpa AI · `Ctrl+Shift+L` ask Tulpa AI about the selection ·
+`F5` run the selected target · `Ctrl+F5` run this file · `Ctrl+Shift+T` test · `F7` check ·
 `Ctrl+Alt+P` prove · `Shift+F5` stop. Every other key is Tulpa Edit's.
 
 ## Running it elsewhere
@@ -35,11 +44,12 @@ language server, Tulpa AI and the firmware VM.
 ```sh
 tulpa pkg install            # tulpa-ui and tulpa-ui-desktop
 tulpa main.rav [PROJECT-FOLDER | FILE[:LINE[:COL]]]
-tulpa test tests/ide_test.rav
+tulpa test tests/
 ```
 
 With no arguments it opens `~/Documents`. The SephOS apps disk puts it at `/usr/lib/ravide`
 (`tools/build-apps-disk.rav` in the Tulpa research kernel).
 
 `src/edit` is Tulpa Edit's editor core. `tulpa tools/sync-edit.rav ../../tulpa-ui` brings it up to
-date; the only change it makes is the app name in the window title.
+date; it changes only the app name in the window title and adds the `ravcmd` overlay kind the
+pickers use.

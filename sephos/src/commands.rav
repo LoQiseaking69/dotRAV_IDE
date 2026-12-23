@@ -1,0 +1,128 @@
+# Every .RAV IDE action in one place: the menus, the command palette and the key bindings all read
+# this list, so a command is never in one and missing from another.
+#
+# An entry is {id, label, keys, menu, run, note}. `note`, when set, says why the command can't run
+# on this machine (the native compiler isn't on SephOS yet, say); the menu shows it greyed out with
+# the reason, and running it explains instead of failing.
+
+from "edit/editor" import commands
+
+const MENUS = ["File", "Edit", "View", "Run", "Simulator", "Tulpa AI", "Help"]
+
+fn _ed(ide, id) {
+    for c in commands(ide.ed) { if c.id == id { return c } }
+    nil
+}
+
+fn _from_ed(ide, id, menu, label = nil) {
+    let c = _ed(ide, id)
+    if c == nil { return nil }
+    {"id": id, "label": if label != nil { label } else { c.label }, "keys": c.keys, "menu": menu, "run": c.run, "note": nil}
+}
+
+fn _c(id, label, keys, menu, run, note = nil) {
+    {"id": id, "label": label, "keys": keys, "menu": menu, "run": run, "note": note}
+}
+
+fn ide_commands(ide) {
+    let ed = ide.ed
+    let native = ide.native_note()
+    let out = [
+        # File
+        _c("new_tulpa", "New Tulpa File", "Ctrl+N", "File", || ide.new_tulpa_file()),
+        _from_ed(ide, "open", "File", "Open File or Folder…"),
+        _c("open_docs", "Open Documents Folder", "", "File", || ide.open_folder(ide.home_documents())),
+        _from_ed(ide, "quick", "File", "Go to File…"),
+        _c("sep", "", "", "File", nil),
+        _from_ed(ide, "save", "File"),
+        _from_ed(ide, "save_as", "File", "Save As…"),
+        _from_ed(ide, "save_all", "File", "Save All"),
+        _c("sep", "", "", "File", nil),
+        _c("welcome", "Welcome", "", "File", || ide.show_welcome()),
+        _from_ed(ide, "close", "File", "Close Tab"),
+        _from_ed(ide, "reload", "File", "Reload From Disk"),
+        _c("sep", "", "", "File", nil),
+        _c("quit", "Exit", "Ctrl+Q", "File", || ide.request_quit()),
+        # Edit
+        _from_ed(ide, "undo", "Edit"), _from_ed(ide, "redo", "Edit"),
+        _c("sep", "", "", "Edit", nil),
+        _from_ed(ide, "cut", "Edit"), _from_ed(ide, "copy", "Edit"), _from_ed(ide, "paste", "Edit"),
+        _from_ed(ide, "select_all", "Edit"),
+        _c("sep", "", "", "Edit", nil),
+        _from_ed(ide, "find", "Edit"), _from_ed(ide, "replace", "Edit", "Replace"),
+        _c("find_in_files", "Find in Files", "Ctrl+Shift+F", "Edit", || ide.command("side_search")),
+        _from_ed(ide, "goto", "Edit", "Go to Line…"),
+        _c("goto_symbol", "Go to Symbol in File…", "Ctrl+Shift+O", "Edit", || ide.goto_symbol()),
+        _c("sep", "", "", "Edit", nil),
+        _from_ed(ide, "comment", "Edit", "Toggle Line Comment"),
+        _from_ed(ide, "duplicate", "Edit", "Duplicate Line"),
+        _from_ed(ide, "line_up", "Edit", "Move Line Up"), _from_ed(ide, "line_down", "Edit", "Move Line Down"),
+        _c("palette", "Command Palette…", "Ctrl+Shift+P", "Edit", || ide.open_palette()),
+        # View
+        _c("side_explorer", "Explorer", "Ctrl+Shift+E", "View", || ide.command("side_explorer")),
+        _c("side_search", "Search", "Ctrl+Shift+F", "View", || ide.command("side_search")),
+        _c("side_run", "Run and Configurations", "Ctrl+Shift+R", "View", || ide.command("side_run")),
+        _c("side_machines", "State Machines", "Ctrl+Shift+M", "View", || ide.command("side_machines")),
+        _c("toggle_side", "Toggle Side Bar", "Ctrl+B", "View", || ide.command("toggle_side")),
+        _c("sep", "", "", "View", nil),
+        _c("dock_console", "Console", "", "View", || ide.show_dock("output")),
+        _c("terminal", "Tulpa Terminal", "Ctrl+`", "View", || ide.command("terminal")),
+        _c("problems", "Problems", "Ctrl+Shift+U", "View", || ide.command("problems")),
+        _c("dock_proofs", "Proofs", "", "View", || ide.show_dock("proofs")),
+        _c("toggle_bottom", "Toggle Bottom Panel", "Ctrl+J", "View", || ide.command("toggle_bottom")),
+        _c("ai_toggle", "Tulpa AI", "Ctrl+Alt+B", "View", || ide.toggle_ai()),
+        _c("sep", "", "", "View", nil),
+        _from_ed(ide, "zoom_in", "View", "Zoom In"), _from_ed(ide, "zoom_out", "View", "Zoom Out"),
+        _from_ed(ide, "zoom_reset", "View", "Reset Zoom"),
+        _c("reset_layout", "Reset Layout", "", "View", || ide.reset_layout()),
+        # Run
+        _c("run", "Run", "F5", "Run", || ide.run_selected()),
+        _c("stop", "Stop", "Shift+F5", "Run", || ed.stop_run()),
+        _c("run_file", "Run Current File", "Ctrl+F5", "Run", || ide.run_current("run")),
+        _c("pick_config", "Select Run Target…", "", "Run", || ide.pick_config()),
+        _c("sep", "", "", "Run", nil),
+        _c("test", "Run Tests", "Ctrl+Shift+T", "Run", || ide.run_current("test")),
+        _c("verify", "Verify Contracts (fuzz)", "", "Run", || ide.run_current("verify")),
+        _c("prove", "Prove Contracts", "Ctrl+Alt+P", "Run", || ide.run_current("prove")),
+        _c("check", "Check", "F7", "Run", || ide.run_current("check")),
+        _c("sep", "", "", "Run", nil),
+        _c("native", "Run Natively", "Ctrl+Shift+F5", "Run", || ide.run_current("native"), native),
+        _c("build", "Build Native Object", "", "Run", || ide.run_current("build"), native),
+        _c("firmware", "Build Firmware for Board…", "Ctrl+Shift+B", "Run", || ide.pick_board("firmware"), native),
+        _c("fwvm", "Run on the Firmware VM", "Ctrl+Alt+F5", "Run", || ide.run_current("fwvm"), native),
+        _c("new_fw", "New Firmware Project…", "", "Run", || ide.pick_board("new")),
+        _c("deploy", "Deploy Project to Board…", "", "Run", || ide.run_current("deploy"), native),
+        _c("bundle", "Bundle Standalone Executable", "", "Run", || ide.run_current("bundle")),
+        _c("sep", "", "", "Run", nil),
+        _c("link_graph", "Show Tulpa Link Network", "", "Run", || ide.run_current("link_graph")),
+        _c("bytecode", "Show Bytecode", "", "Run", || ide.run_current("bytecode")),
+        _c("ast", "Show Syntax Tree", "", "Run", || ide.run_current("ast")),
+        _c("diagram", "State-Machine Diagrams", "", "Run", || ide.command("side_machines")),
+        # Simulator
+        _c("sim_note", "Tulpa Physics engine (coming next)", "", "Simulator", nil,
+           "The Tulpa Physics engine and 3D viewport are the next part of .RAV IDE for SephOS"),
+        _c("cosim_remote", "Connect to a Remote Simulator…", "", "Simulator", || ide.remote_sim_help()),
+        # Tulpa AI
+        _c("ai_toggle2", "Toggle Chat", "Ctrl+Alt+B", "Tulpa AI", || ide.toggle_ai()),
+        _c("ai_ask_sel", "Ask About Selection", "Ctrl+Shift+L", "Tulpa AI", || ide.ask_about_selection()),
+        _c("ai_new", "New Chat", "", "Tulpa AI", || ide.ai.new_chat()),
+        _c("ai_settings", "Settings…", "", "Tulpa AI", || { ide.ai_open(); ide.ai.open_settings() }),
+        # Help
+        _c("keys", "Keyboard Shortcuts", "", "Help", || ide.show_shortcuts()),
+        _c("about", "About .RAV IDE", "", "Help", || ide.show_about()),
+    ]
+    out.filter(|c| c != nil)
+}
+
+fn menu_items(ide, menu) { ide_commands(ide).filter(|c| c.menu == menu) }
+
+# "Ctrl+Shift+F5" → the combo string Tulpa Edit's combo_of() gives for that key
+fn combo_key(keys) {
+    if keys == "" { return "" }
+    let parts = keys.split("+")
+    let key = parts.pop()
+    let mods = parts.map(|p| p.lower())
+    let k = if len(key) == 1 { key.lower() } else { key }
+    if key == "`" { k = "`" }
+    " ".join([]) + "+".join(mods + [k])
+}
