@@ -46,7 +46,7 @@ fn parse_vcd(text) {
             continue
         }
         # a $comment's text can run over lines and look like value changes: skip all of it
-        let has_end = line.split(" ").any(|w| w == "$end")
+        let has_end = line.replace("\t", " ").split(" ").any(|w| w == "$end")
         if in_comment { if has_end { in_comment = false }; continue }
         if line.starts_with("$comment") { if not has_end { in_comment = true }; continue }
         if line.starts_with("$") { continue }           # $dumpvars, $end and the like

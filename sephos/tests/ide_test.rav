@@ -545,3 +545,47 @@ define_test!(ctrl_j_hides_the_terminal_and_gives_the_keys_back, {
     ide.request_quit()
     os::remove_tree(d)
 })
+
+define_test!(moving_the_last_lines_down_keeps_them_selected, {
+    let d = tmpdir()
+    write_file(f"{d}/main.rav", "a\nb")
+    let t = start([f"{d}/main.rav"])
+    let b = t[0].ed.buf()
+    b.select([0, 0], [1, 0])
+    b.move_lines(1)
+    assert_eq!(b.text(), "b\na")
+    assert_eq!(b.sel_text(), "a")
+    t[0].ed.quit_confirmed = true
+    os::remove_tree(d)
+})
+
+define_test!(a_rejected_save_as_name_keeps_the_closing_tab_as_the_target, {
+    let d = tmpdir()
+    write_file(f"{d}/main.rav", "x\n")
+    let t = start([f"{d}/main.rav"])
+    let ed = t[0].ed
+    ed.new_buffer()
+    let a = ed.buf()
+    a.insert("draft")
+    ed.close_tab(ed.index_by_obj(a))
+    ed.active = 0
+    ed.overlay.items[0].run()
+    ed.overlay.field.set(f"{d}/main.rav")
+    run(t, |r| r.key("Enter"))
+    assert ed.overlay != nil
+    ed.overlay.field.set(f"{d}/draft.rav")
+    run(t, |r| r.key("Enter"))
+    assert_eq!(read_file(f"{d}/draft.rav"), "draft")
+    assert_eq!(ed.index_by_obj(a), -1)
+    os::remove_tree(d)
+})
+
+define_test!(a_vcd_comment_can_end_after_a_tab, {
+    let d = tmpdir()
+    write_file(f"{d}/wave.vcd", "$scope module top $end\n$var wire 1 ! clk $end\n$upscope $end\n$enddefinitions $end\n#0\n0!\n$comment note\t$end\n#5\n1!\n")
+    let t = start([f"{d}/wave.vcd"])
+    let ide = t[0]
+    ide.sync_centre()
+    assert_eq!(ide.vcd.data.changes["!"], [[0, "0"], [5, "1"]])
+    os::remove_tree(d)
+})

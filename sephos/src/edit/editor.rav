@@ -597,9 +597,10 @@ struct Editor {
                 if full.strip() == "" or full.ends_with("/") { self.say("Type a file name", "error"); return }
                 let p = abs_path(full)
                 let b = if self.save_as_target != nil and self.index_by_obj(self.save_as_target) >= 0 { self.save_as_target } else { self.buf() }
-                self.save_as_target = nil
                 let other = self.index_of(p)
+                # a rejected name leaves the dialog open for the same buffer
                 if other >= 0 and self.buffers[other].uid != b.uid { self.say(f"{basename(p)} is open in another tab", "error"); return }
+                self.save_as_target = nil
                 self.close_overlay()
                 b.path = p
                 b.name = basename(p)

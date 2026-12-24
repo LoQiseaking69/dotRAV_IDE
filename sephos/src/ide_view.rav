@@ -499,12 +499,7 @@ fn centre(ide) {
     # one is open, over whichever view was in front
     if ed.overlay != nil and ide.centre != "editor" {
         return Canvas(|b| draw_editor(ed, b), key: "text", style: Style(grow: 1),
-                      on_mouse: |e| {
-                          let was = ed.buf().uid
-                          ed.editor_mouse(e)
-                          # a click that opened another file shows that file's view
-                          if ed.overlay == nil and ed.buf().uid != was { ide.sync_centre() }
-                      }, on_scroll: |e| ed.editor_scroll(e))
+                      on_mouse: |e| ide_editor_mouse(ide, e), on_scroll: |e| ed.editor_scroll(e))
     }
     if ide.centre == "welcome" { return welcome(ide) }
     if ide.centre == "vcd" and ide.vcd != nil {
@@ -555,7 +550,22 @@ fn centre(ide) {
         ], style: Style(grow: 1))
     }
     Canvas(|b| draw_editor(ed, b), key: "text", style: Style(grow: 1),
-           on_mouse: |e| { ide.focus = "editor"; ed.editor_mouse(e) }, on_scroll: |e| ed.editor_scroll(e))
+           on_mouse: |e| { ide.focus = "editor"; ide_editor_mouse(ide, e) }, on_scroll: |e| ed.editor_scroll(e))
+}
+
+# A click on the editor's canvas, which also answers its dialogs. When that opens, closes,
+# reloads or switches a file, the centre follows it: the editor, or a .vcd file's waveform.
+# A dismissed dialog leaves the view as it was.
+fn ide_editor_mouse(ide, e) {
+    let ed = ide.ed
+    let before = f"{ed.buf().uid}|{ed.buf().version}"
+    let had = ed.overlay != nil
+    ed.editor_mouse(e)
+    if ed.overlay != nil { return }
+    if f"{ed.buf().uid}|{ed.buf().version}" != before {
+        if had and ide.centre != "vcd" { ide.centre = "editor" }
+        ide.sync_centre()
+    }
 }
 
 # ---- Welcome ----

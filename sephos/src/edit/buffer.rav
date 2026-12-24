@@ -557,9 +557,18 @@ struct Buffer {
         }
         # a selection that ends at the start of the next line can point past the last line once
         # the block reaches the end; keep both ends inside the buffer
-        self.cur = self.clamp_pos([c[0] + delta, c[1]])
-        self.anchor = if a != nil { self.clamp_pos([a[0] + delta, a[1]]) } else { nil }
+        self.cur = self._shift_pos(c, delta)
+        self.anchor = if a != nil { self._shift_pos(a, delta) } else { nil }
         self._after_edit()
+    }
+
+    # p moved down or up by delta lines; past the last line it lands at the end of the text,
+    # so a whole-line selection keeps covering the moved lines
+    fn _shift_pos(self, p, delta) {
+        let l = p[0] + delta
+        let last = len(self.lines) - 1
+        if l > last { return [last, len(self.lines[last])] }
+        self.clamp_pos([l, p[1]])
     }
 
     fn delete_lines(self) {
