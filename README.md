@@ -12,8 +12,10 @@
 - boards described as code
 - live telemetry
 
-The bundled **Morty** project rewrites the
-[Morty bipedal humanoid](https://github.com/LoQiseaking69/Morty) entirely in Tulpa.
+The default robot is **Kestrel**, HermiTech's full-size biped with five-finger hands, generated from
+its 3D Builds CAD model. The earlier **Morty** project, which rewrites the
+[Morty bipedal humanoid](https://github.com/LoQiseaking69/Morty) entirely in Tulpa, stays bundled as a
+legacy sample.
 
 ![.RAV IDE welcome page](docs/screenshots/00_welcome.png)
 
@@ -88,12 +90,14 @@ cd workspace/morty && tulpa fpga/testbench.rav && tulpa board/motherboard.rav &&
 
 ## Kestrel: the full-size biped from CAD
 
-`workspace/kestrel/` drives `models/kestrel.xml`, a 58.3 kg, 1.67 m biped generated from the 3D Builds
+`workspace/kestrel/` drives `models/kestrel.xml`, a 58.5 kg, 1.67 m biped generated from the 3D Builds
 CAD model: every link's mass and inertia come from the real parts (RobStride RS04, RS03 and RS06
-actuators, Jetson AGX Thor, Livox Mid-360, RealSense D455). Its controller stands with joint PD,
-gravity compensation and a capture-point ankle and hip strategy at 250 Hz. It holds through
-shoves of 63, 91 and 56 + 42 N, and falls at Morty's full 130 N side shove, which needs a stepping
-controller. Morty is unchanged and stays the default.
+actuators, Jetson AGX Thor, Livox Mid-360, RealSense D455). Each hand has five fingers on six tendon
+drives in the forearm (Actuonix PQ12-R): four two-link fingers and a thumb that swings across and bends.
+Its controller stands with joint PD, gravity compensation and a capture-point ankle and hip strategy at
+250 Hz, and closes both hands into a grasp mid-run. It holds through shoves of 63, 91 and 56 + 42 N,
+and falls at Morty's full 130 N side shove, which needs a stepping controller. Kestrel is the default
+robot: the Welcome page opens it first and the 3-D view loads it at start.
 
 ```bash
 python -m tulpa_bridge run workspace/kestrel/main.rav --model models/kestrel.xml -- 15 [strong]
@@ -184,9 +188,9 @@ gui/ide/               IDE: window, editor, LSP-aware panels, plots, VCD and mac
 gui/                   classic viewer, renderer, model builder
 physics_engine/        thread-safe MuJoCo engine + simulation state machine
 tulpa_bridge/          toolchain discovery, co-sim server (JSON-lines over TCP), runner, LSP client
-models/                morty.xml (18-actuator humanoid), kestrel.xml (23-actuator biped from CAD), starter_model.xml
-workspace/morty/       Morty in Tulpa
-workspace/kestrel/     Kestrel standing balance
+models/                kestrel.xml (33-actuator biped with five-finger hands, the default), morty.xml (18-actuator legacy humanoid), starter_model.xml
+workspace/morty/       Morty in Tulpa (legacy sample)
+workspace/kestrel/     Kestrel, the default robot: standing balance and hands
 workspace/gym/         BipedalWalker v2/v3/Hardcore and CartPole v0/v1 in Tulpa
 assets/logo/           .RAV IDE circuit-raven logo (master JPG + rendered PNG/ICO/banner)
 installer/             PyInstaller spec, Inno Setup script, build script, wizard art

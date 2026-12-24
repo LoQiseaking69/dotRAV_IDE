@@ -87,9 +87,12 @@ if ($LASTEXITCODE) { throw "bundled smoke test failed" }
 if (-not (Get-ChildItem dist\RAVIDE\_internal\glfw -Filter "glfw3*.dll" -Recurse -ErrorAction SilentlyContinue)) {
   throw "glfw3.dll missing from the bundle - the 3-D viewport would not render"
 }
-# Full co-simulation through the frozen app: Morty balancing for 2 s of sim time.
-& dist\RAVIDE\ravide-cli.exe run workspace\morty\main.rav --model models\morty.xml --quiet -- 2
+# Full co-simulation through the frozen app: Kestrel, the default robot, standing for 2 s of sim time.
+& dist\RAVIDE\ravide-cli.exe run workspace\kestrel\main.rav --model models\kestrel.xml --quiet -- 2
 if ($LASTEXITCODE) { throw "bundled co-simulation failed" }
+# Morty, the legacy sample, still runs too.
+& dist\RAVIDE\ravide-cli.exe run workspace\morty\main.rav --model models\morty.xml --quiet -- 2
+if ($LASTEXITCODE) { throw "bundled Morty co-simulation failed" }
 
 $SignScript = Join-Path $PSScriptRoot "sign.ps1"
 if ($Sign) {

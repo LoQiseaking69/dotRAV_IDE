@@ -29,6 +29,23 @@ define_test!(capture_point_error_tilts_the_ankles_within_the_clamp, {
     for v in big { assert abs(v) <= 0.35 }
 })
 
+define_test!(both_hands_close_toward_the_far_end_of_each_finger_s_range, {
+    let info = {actuators: [
+        {name: "left_index_motor", qposadr: 7, dofadr: 6, ctrlrange: [-0.5, 0.5]},
+        {name: "left_thumb_swing_motor", qposadr: 8, dofadr: 7, ctrlrange: [-0.5, 0.5]},
+        {name: "right_index_motor", qposadr: 9, dofadr: 8, ctrlrange: [-0.5, 0.5]},
+        {name: "right_thumb_swing_motor", qposadr: 10, dofadr: 9, ctrlrange: [-0.5, 0.5]}],
+        joints: [{name: "left_index", range: [-1.5708, 0.0]}, {name: "left_thumb_swing", range: [-1.5708, 1.5708]},
+                 {name: "right_index", range: [0.0, 1.5708]}, {name: "right_thumb_swing", range: [-1.5708, 1.5708]}]}
+    let body = kestrel.Body(info: info)
+    body.q_ref = [0.0; 4]
+    body.set_grip(1.0)
+    assert body.q_ref[0] < -1.2 and body.q_ref[2] > 1.2
+    assert body.q_ref[1] == -1.0 and body.q_ref[3] == 1.0
+    body.set_grip(0.0)
+    for v in body.q_ref { assert v == 0.0 }
+})
+
 define_test!(torques_stay_inside_each_actuator_s_range, {
     let info = {actuators: [{name: "left_knee_motor", qposadr: 7, dofadr: 6, ctrlrange: [-120.0, 120.0]}]}
     let body = kestrel.Body(info: info)

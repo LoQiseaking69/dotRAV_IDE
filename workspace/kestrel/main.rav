@@ -6,6 +6,7 @@
 #   strong   Morty's full-size shoves (90, 130, 100 N); the default is 70% of them
 #
 # 250 Hz control (physics at 500 Hz): sense → capture point → joint PD + gravity compensation.
+# The five-finger hands close into a grasp at 9 s and open again at 12 s.
 # This controller only stands; stepping to catch a larger shove is the next controller.
 
 import "lib/kestrel"
@@ -23,6 +24,16 @@ let o = sim.reset("stand")
 body.capture_reference(o)
 let s = kestrel.sense(body, o)
 print(f"KESTREL online: {body.n()} actuators, {len(info.sensors)} sensors, {info.total_mass:.1f} kg")
+
+# Hands: close both five-finger hands from 9 s to 10.5 s, then open them from 12 s to 13.5 s.
+fn grip_at(t) {
+    if t < 9.0 { return 0.0 }
+    if t < 10.5 { return (t - 9.0) / 1.5 }
+    if t < 12.0 { return 1.0 }
+    if t < 13.5 { return 1.0 - (t - 12.0) / 1.5 }
+    0.0
+}
+let has_hands = body.names.contains("left_index")
 
 # Shoves on the pelvis: [time s, force N (x, y, z), duration s]
 let pushes = [[2.0, [63.0, 0.0, 0.0], 0.2], [4.5, [0.0, -91.0, 0.0], 0.2], [7.0, [-56.0, 42.0, 0.0], 0.2]]
@@ -55,6 +66,12 @@ for k in 0..int(duration / DT) {
         sim_elapsed += s.t
         o = sim.reset("stand"); fallen_at = nil
         continue
+    }
+    if has_hands {
+        let g = grip_at(tt)
+        body.set_grip(g)
+        if abs(tt - 10.5) < DT / 2 { print(f"t={tt:5.2f}s  hands closed") }
+        if abs(tt - 13.5) < DT / 2 { print(f"t={tt:5.2f}s  hands open") }
     }
     let cmd = if fallen_at != nil { ctl.limp(body, s) } else { ctl.torques(body, s, sim.call("get", {field: "qfrc_bias"})) }
     o = sim.step(cmd, SUBSTEPS)

@@ -1,8 +1,8 @@
 # Kestrel's body model: actuator table, joint gains and state estimation.
 #
-# Kestrel is the full-size biped made from the 3D Builds CAD model (58.3 kg, 23 actuators:
+# Kestrel is the full-size biped made from the 3D Builds CAD model (58.5 kg, 33 actuators:
 # RobStride RS04 at the hips and knees, RS03 at hip yaw, waist, ankles and shoulders, RS06 at
-# upper-arm yaw and elbows). Every hinge turns about +x, +y or +z on both sides, so one gain
+# upper-arm yaw and elbows, and six tendon drives in each forearm for the five-finger hands). Every hinge turns about +x, +y or +z on both sides, so one gain
 # and one sign serve the left and the right joint.
 
 const FOOT_HALF_LEN = 0.13
@@ -13,7 +13,8 @@ const CONTACT_N = 5.0             # newtons before a foot counts as loaded
 # Joint-space gains [kp N·m/rad, kd N·m·s/rad] by joint family, for a 250 Hz loop.
 # The upper-arm yaw and elbow turn light links, so their gains stay low.
 fn gains(name) {
-    if name.contains("grip") { return [20.0, 1.0] }
+    # fingers and thumbs: light links on tendon drives
+    for f in ["index", "middle", "ring", "little", "thumb"] { if name.contains(f) { return [0.5, 0.01] } }
     if name.contains("shoulder_z") or name.contains("elbow") { return [6.0, 0.12] }
     if name.contains("shoulder") { return [30.0, 0.8] }
     if name.contains("waist") { return [150.0, 6.0] }
@@ -38,9 +39,14 @@ struct Body {
     kp = []
     kd = []
     q_ref = []
+    ranges = []
     fn init(self) {
+        let joints = if self.info.contains("joints") { self.info.joints } else { [] }
         for a in self.info.actuators {
             self.names.push(a.name.replace("_motor", ""))
+            let r = [0.0, 0.0]
+            for j in joints { if j.name == a.name.replace("_motor", "") { r = j.range } }
+            self.ranges.push(r)
             self.qadr.push(a.qposadr)
             self.vadr.push(a.dofadr)
             self.limits.push(a.ctrlrange[1])
@@ -54,6 +60,25 @@ struct Body {
         error(f"Kestrel has no joint '{name}'")
     }
     fn capture_reference(self, o) { self.q_ref = self.qadr.map(|a| o.qpos[a]) }
+    # Five-finger hands: 0 is open, 1 is a closed grasp with the thumb swung across.
+    # Each finger curls toward the far end of its range, so one rule serves both hands.
+    fn set_grip(self, close) {
+        let c = clamp(close, 0.0, 1.0)
+        for i, n in enumerate(self.names) {
+            let r = self.ranges[i]
+            let far = if abs(r[0]) > abs(r[1]) { r[0] } else { r[1] }
+            let side = if n.starts_with("left") { "left" } else { "right" }
+            if n.ends_with("thumb_swing") {
+                let curl = self.ranges[self.index(side + "_index")]
+                let s = if abs(curl[0]) > abs(curl[1]) { -1.0 } else { 1.0 }
+                self.q_ref[i] = s * 1.0 * c
+            } elif n.ends_with("_thumb") {
+                self.q_ref[i] = 0.6 * far * c
+            } else {
+                for f in ["_index", "_middle", "_ring", "_little"] { if n.ends_with(f) { self.q_ref[i] = 0.8 * far * c } }
+            }
+        }
+    }
 }
 
 # Everything the balance controller needs from one co-sim observation.
