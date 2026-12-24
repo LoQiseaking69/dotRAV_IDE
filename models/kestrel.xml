@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <!--
   KESTREL - HermiTech full-size bipedal research robot (successor to Morty).
-  Generated from the 3D Builds CAD model (every part's real geometry and mass): 57.27 kg, 1.67 m.
+  Generated from the 3D Builds CAD model (every part's real geometry and mass): 58.33 kg, 1.67 m.
   Actuators: RobStride RS04 (hips, knees), RS03 (hip yaw, waist, ankles, shoulders), RS06 (upper-arm yaw,
   elbows); torque-controlled motors in N*m (N for the grippers). The ankle is a two-rod parallel
   linkage on the real robot; here it is modelled as serial pitch then roll joints, with the linkage's
@@ -38,51 +38,55 @@
     <camera name="front" pos="3.4 0.2 1.1" xyaxes="0 1 0 -0.12 0 1"/>
     <body name="pelvis" pos="0 0 1">
       <freejoint name="root"/>
-      <inertial pos="-0.0078121 7.6933e-05 0.017032" mass="4.8024" fullinertia="0.058217 0.025596 0.054098 -2.8705e-06 -0.00024279 -2.7189e-05"/>
-      <geom name="pelvis_g" type="ellipsoid" pos="-0.03 0 0.015" size="0.1188 0.1836 0.0702" rgba="0.851 0.867 0.890 1" contype="0" conaffinity="0" mass="0"/>
+      <inertial pos="-0.0089205 4.6734e-05 0.015465" mass="6.5605" fullinertia="0.081251 0.035711 0.080697 -3.5322e-06 -0.00022329 -2.2832e-05"/>
+      <geom name="pelvis_g" type="ellipsoid" pos="-0.03 0 0.015" size="0.1188 0.1836 0.0702" rgba="0.604 0.631 0.671 1" contype="0" conaffinity="0" mass="0"/>
       <geom name="pelvis_c" type="box" pos="-0.03 0 0.015" size="0.11 0.17 0.065" rgba="0 0 0 0" class="vis" group="3"/>
-      <geom name="l_yaw_motor_g" type="cylinder" fromto="-0 0.1 0.0041 -0 0.1 -0.05" size="0.0490" rgba="0.17 0.19 0.21 1" class="vis"/>
-      <geom name="r_yaw_motor_g" type="cylinder" fromto="-0 -0.1 0.0041 -0 -0.1 -0.05" size="0.0490" rgba="0.17 0.19 0.21 1" class="vis"/>
+      <geom name="l_yaw_motor_g" type="cylinder" fromto="-0 0.1 0.006 -0 0.1 -0.0481" size="0.0490" rgba="0.17 0.19 0.21 1" class="vis"/>
+      <geom name="r_yaw_motor_g" type="cylinder" fromto="-0 -0.1 0.006 -0 -0.1 -0.0481" size="0.0490" rgba="0.17 0.19 0.21 1" class="vis"/>
       <geom name="waist_motor_g" type="cylinder" fromto="-0 0 0.08 -0 0 0.1341" size="0.0490" rgba="0.17 0.19 0.21 1" class="vis"/>
-      <geom name="imu_g" type="box" pos="-0.07 0 -0.032" size="0.019 0.019 0.006" rgba="0.357 0.392 0.439 1" class="vis"/>
-      <site name="imu" pos="-0.07 -9.1932e-08 -0.032" size="0.015" rgba="1 0.2 0.8 1"/>
+      <geom name="imu_g" type="box" pos="-0.07 0 -0.0357" size="0.012 0.019 0.0043" rgba="0.357 0.392 0.439 1" class="vis"/>
+      <site name="imu" pos="-0.07 5.7173e-18 -0.0357" size="0.015" rgba="1 0.2 0.8 1"/>
       <body name="left_hip_yaw" pos="-0 0.1 -0.05">
         <joint name="left_hip_z" axis="0 0 1" range="-40 40" armature="0.005"/>
-        <inertial pos="-0.092178 0.00023316 -0.06038" mass="2.6231" fullinertia="0.0076224 0.0087556 0.0066288 9.1613e-06 -0.001712 1.1992e-05"/>
-        <geom name="l_yaw_link_g" type="box" pos="-0.055 0 -0.075" size="0.1129 0.062 0.075" rgba="0.604 0.631 0.671 1" class="vis"/>
-        <geom name="l_roll_motor_g" type="cylinder" fromto="-0.1172 0 -0.08 -0.075 0 -0.08" size="0.0600" rgba="0.17 0.19 0.21 1" class="vis"/>
+        <inertial pos="-0.099936 0.00016786 -0.059273" mass="2.6817" fullinertia="0.0078809 0.0098725 0.007679 9.4702e-06 -0.001859 9.3169e-06"/>
+        <geom name="l_yaw_link_g" type="box" pos="-0.0619 0 -0.075" size="0.1198 0.062 0.075" rgba="0.604 0.631 0.671 1" class="vis"/>
+        <geom name="l_roll_motor_g" type="cylinder" fromto="-0.131 0 -0.08 -0.0888 0 -0.08" size="0.0600" rgba="0.17 0.19 0.21 1" class="vis"/>
         <body name="left_hip_roll" pos="-0.075 0 -0.08">
           <joint name="left_hip_x" axis="1 0 0" range="-25 35" armature="0.016"/>
-          <inertial pos="0.067228 -0.020809 -9.9697e-09" mass="2.2454" fullinertia="0.0030351 0.0056951 0.0042269 0.00035561 3.5565e-09 -3.6378e-10"/>
+          <inertial pos="0.067156 -0.016459 -1.1133e-08" mass="2.2454" fullinertia="0.0033197 0.005701 0.0044986 0.00027817 3.5644e-09 -4.4324e-10"/>
           <geom name="l_roll_link_g" type="box" pos="0.075 0 1.1102e-16" size="0.075 0.054 0.064" rgba="0.604 0.631 0.671 1" class="vis"/>
           <geom name="l_pitch_motor_g" type="cylinder" fromto="0.075 -0.036 0 0.075 0.0062 0" size="0.0600" rgba="0.17 0.19 0.21 1" class="vis"/>
-          <body name="left_thigh" pos="0.075 0.0062 0">
-            <joint name="left_hip_y" axis="0 1 0" range="-110 40" armature="0.016"/>
-            <inertial pos="0.00021588 -0.00075796 -0.26677" mass="4.4172" fullinertia="0.086847 0.090081 0.0074431 -7.1446e-06 -0.00019288 -0.0053595"/>
-            <geom name="l_thigh_g" type="box" pos="0 0.02 -0.20193" size="0.064 0.02 0.26189" rgba="0.604 0.631 0.671 1" class="vis"/>
+          <body name="left_thigh" pos="0.075 0.02 0">
+            <joint name="left_hip_y" axis="0 1 0" range="-95 12" armature="0.016"/>
+            <inertial pos="0.00027354 -0.0039561 -0.27653" mass="4.0739" fullinertia="0.07906 0.0809 0.0070636 -9.1959e-06 -0.00018211 -0.0060402"/>
+            <geom name="l_thigh_g" type="box" pos="0 0.02 -0.20291" size="0.064 0.02 0.26091" rgba="0.604 0.631 0.671 1" class="vis"/>
             <geom name="l_knee_motor_g" type="cylinder" fromto="0 0 -0.4 0 -0.0422 -0.4" size="0.0600" rgba="0.17 0.19 0.21 1" class="vis"/>
             <geom name="l_thigh_cover_g" type="ellipsoid" pos="0.0049948 0.00041289 -0.196" size="0.080985 0.065587 0.114" rgba="0.910 0.918 0.929 1" contype="0" conaffinity="0" mass="0"/>
             <geom name="l_thigh_cover_c" type="box" pos="0.0049948 0.00041289 -0.196" size="0.080985 0.065587 0.114" rgba="0 0 0 0" class="vis" group="3"/>
-            <body name="left_shin" pos="0 -0.0422 -0.4">
+            <body name="left_shin" pos="0 -0.056 -0.4">
               <joint name="left_knee" axis="0 1 0" range="-2 135" armature="0.016"/>
-              <inertial pos="0.0039677 0.030489 -0.16927" mass="4.4248" fullinertia="0.043987 0.043228 0.0093012 -9.6714e-05 -0.00013713 0.0033401"/>
+              <inertial pos="0.004017 0.030453 -0.17004" mass="4.3959" fullinertia="0.044868 0.044114 0.0095984 -9.7912e-05 -0.00015266 0.0033586"/>
               <geom name="l_shin_g" type="box" pos="0 0.0255 -0.18294" size="0.056 0.0375 0.2389" rgba="0.604 0.631 0.671 1" class="vis"/>
               <geom name="l_ankle_a_g" type="cylinder" fromto="0 0.03 -0.15 0 -0.0241 -0.15" size="0.0490" rgba="0.17 0.19 0.21 1" class="vis"/>
               <geom name="l_ankle_b_g" type="cylinder" fromto="0 0.042 -0.15 0 0.0961 -0.15" size="0.0490" rgba="0.17 0.19 0.21 1" class="vis"/>
-              <geom name="l_crank_a_g" type="box" pos="-0.019874 -0.0311 -0.15" size="0.045871 0.007 0.025998" rgba="0.498 0.529 0.573 1" class="vis"/>
-              <geom name="l_crank_b_g" type="box" pos="-0.019874 0.1031 -0.15" size="0.045871 0.007 0.025998" rgba="0.498 0.529 0.573 1" class="vis"/>
-              <geom name="l_rod_a_g" type="box" pos="-0.054886 -0.044057 -0.27" size="0.010114 0.0049574 0.135" rgba="0.722 0.745 0.780 1" class="vis"/>
-              <geom name="l_rod_b_g" type="box" pos="-0.054886 0.11614 -0.27" size="0.010114 0.0049574 0.135" rgba="0.722 0.745 0.780 1" class="vis"/>
+              <geom name="l_crank_a_g" type="box" pos="-0.019874 -0.033 -0.15" size="0.045872 0.007 0.025998" rgba="0.498 0.529 0.573 1" class="vis"/>
+              <geom name="l_crank_b_g" type="box" pos="-0.019874 0.105 -0.15" size="0.045872 0.007 0.025998" rgba="0.498 0.529 0.573 1" class="vis"/>
+              <geom name="l_rod_a_g" type="box" pos="-0.054886 -0.045007 -0.27" size="0.010114 0.0057553 0.13503" rgba="0.722 0.745 0.780 1" class="vis"/>
+              <geom name="l_rod_b_g" type="box" pos="-0.054886 0.11709 -0.27" size="0.010114 0.0057553 0.13503" rgba="0.722 0.745 0.780 1" class="vis"/>
               <geom name="l_shin_guard_g" type="ellipsoid" pos="0.047962 0.035999 -0.2025" size="0.025962 0.060585 0.1375" rgba="0.910 0.918 0.929 1" contype="0" conaffinity="0" mass="0"/>
               <geom name="l_shin_guard_c" type="box" pos="0.047962 0.035999 -0.2025" size="0.025962 0.060585 0.1375" rgba="0 0 0 0" class="vis" group="3"/>
+              <geom name="l_pitch_brg_in_g" type="box" pos="-4.8609e-06 0.0185 -0.4" size="0.010495 0.0025 0.010498" rgba="0.788 0.808 0.839 1" class="vis"/>
+              <geom name="l_pitch_brg_out_g" type="box" pos="-4.8609e-06 0.0535 -0.4" size="0.010495 0.0025 0.010498" rgba="0.788 0.808 0.839 1" class="vis"/>
               <body name="left_ankle_cross" pos="0 0.036 -0.4">
                 <joint name="left_ankle_y" axis="0 1 0" range="-30 45" armature="0.005"/>
                 <inertial pos="1.2029e-08 -1.5108e-10 -5.9047e-09" mass="0.0828" fullinertia="1.2672e-05 1.9677e-05 1.8123e-05 1.7012e-11 -1.351e-11 -1.4029e-13"/>
                 <geom name="l_cross_g" type="box" pos="0 0 0" size="0.021 0.014 0.015" rgba="0.498 0.529 0.573 1" class="vis"/>
                 <body name="left_foot" pos="0 0 0">
                   <joint name="left_ankle_x" axis="1 0 0" range="-20 20" armature="0.005"/>
-                  <inertial pos="0.036403 -6.4626e-07 -0.053769" mass="0.9941" fullinertia="0.0017096 0.006432 0.0077447 8.6055e-09 0.00018486 5.7184e-09"/>
+                  <inertial pos="0.035928 -6.3819e-07 -0.053067" mass="1.0072" fullinertia="0.0017478 0.0064948 0.00777 8.897e-09 0.00021023 5.2875e-09"/>
                   <geom name="left_foot_sole" type="box" pos="0.04 0 -0.055" size="0.13 0.065 0.015" rgba="0.16 0.18 0.2 1" friction="1.2 0.02 0.002" condim="3"/>
+                  <geom name="l_roll_brg_front_g" type="box" pos="0.0245 0 0" size="0.0025 0.0095 0.0095" rgba="0.788 0.808 0.839 1" class="vis"/>
+                  <geom name="l_roll_brg_back_g" type="box" pos="-0.0245 0 0" size="0.0025 0.0095 0.0095" rgba="0.788 0.808 0.839 1" class="vis"/>
                   <site name="left_ankle_site" pos="0 0 0" size="0.012" rgba="0 1 0.9 1"/>
                   <site name="left_toe" pos="0.14 0 -0.064" size="0.02" rgba="0 1 0.9 0.6"/>
                   <site name="left_heel" pos="-0.06 0 -0.064" size="0.02" rgba="0 1 0.9 0.6"/>
@@ -94,41 +98,45 @@
       </body>
       <body name="right_hip_yaw" pos="-0 -0.1 -0.05">
         <joint name="right_hip_z" axis="0 0 1" range="-40 40" armature="0.005"/>
-        <inertial pos="-0.092178 -0.00023329 -0.06038" mass="2.6231" fullinertia="0.0076224 0.0087556 0.0066288 -9.1716e-06 -0.001712 -1.2014e-05"/>
-        <geom name="r_yaw_link_g" type="box" pos="-0.055 0 -0.075" size="0.1129 0.062 0.075" rgba="0.604 0.631 0.671 1" class="vis"/>
-        <geom name="r_roll_motor_g" type="cylinder" fromto="-0.1172 0 -0.08 -0.075 0 -0.08" size="0.0600" rgba="0.17 0.19 0.21 1" class="vis"/>
+        <inertial pos="-0.099936 -0.00016806 -0.059273" mass="2.6817" fullinertia="0.0078809 0.0098726 0.007679 -9.4897e-06 -0.001859 -9.3538e-06"/>
+        <geom name="r_yaw_link_g" type="box" pos="-0.0619 0 -0.075" size="0.1198 0.062 0.075" rgba="0.604 0.631 0.671 1" class="vis"/>
+        <geom name="r_roll_motor_g" type="cylinder" fromto="-0.131 0 -0.08 -0.0888 0 -0.08" size="0.0600" rgba="0.17 0.19 0.21 1" class="vis"/>
         <body name="right_hip_roll" pos="-0.075 0 -0.08">
           <joint name="right_hip_x" axis="1 0 0" range="-35 25" armature="0.016"/>
-          <inertial pos="0.067228 0.020809 1.1911e-08" mass="2.2454" fullinertia="0.0030351 0.0056951 0.0042269 -0.00035561 -3.3361e-09 -4.128e-10"/>
+          <inertial pos="0.067156 0.016459 1.3074e-08" mass="2.2454" fullinertia="0.0033197 0.005701 0.0044986 -0.00027817 -3.3443e-09 -5.1122e-10"/>
           <geom name="r_roll_link_g" type="box" pos="0.075 0 1.1102e-16" size="0.075 0.054 0.064" rgba="0.604 0.631 0.671 1" class="vis"/>
           <geom name="r_pitch_motor_g" type="cylinder" fromto="0.075 0.036 0 0.075 -0.0062 0" size="0.0600" rgba="0.17 0.19 0.21 1" class="vis"/>
-          <body name="right_thigh" pos="0.075 -0.0062 0">
-            <joint name="right_hip_y" axis="0 1 0" range="-110 40" armature="0.016"/>
-            <inertial pos="0.00021587 0.00075796 -0.26677" mass="4.4172" fullinertia="0.086847 0.090081 0.0074431 7.1625e-06 -0.00019289 0.0053595"/>
-            <geom name="r_thigh_g" type="box" pos="0 -0.02 -0.20193" size="0.064 0.02 0.26189" rgba="0.604 0.631 0.671 1" class="vis"/>
+          <body name="right_thigh" pos="0.075 -0.02 0">
+            <joint name="right_hip_y" axis="0 1 0" range="-95 12" armature="0.016"/>
+            <inertial pos="0.00027353 0.0039561 -0.27653" mass="4.0739" fullinertia="0.07906 0.0809 0.0070636 9.2136e-06 -0.00018211 0.0060402"/>
+            <geom name="r_thigh_g" type="box" pos="0 -0.02 -0.20291" size="0.064 0.02 0.26091" rgba="0.604 0.631 0.671 1" class="vis"/>
             <geom name="r_knee_motor_g" type="cylinder" fromto="0 0 -0.4 0 0.0422 -0.4" size="0.0600" rgba="0.17 0.19 0.21 1" class="vis"/>
             <geom name="r_thigh_cover_g" type="ellipsoid" pos="0.0049948 -0.00041289 -0.196" size="0.080985 0.065587 0.114" rgba="0.910 0.918 0.929 1" contype="0" conaffinity="0" mass="0"/>
             <geom name="r_thigh_cover_c" type="box" pos="0.0049948 -0.00041289 -0.196" size="0.080985 0.065587 0.114" rgba="0 0 0 0" class="vis" group="3"/>
-            <body name="right_shin" pos="0 0.0422 -0.4">
+            <body name="right_shin" pos="0 0.056 -0.4">
               <joint name="right_knee" axis="0 1 0" range="-2 135" armature="0.016"/>
-              <inertial pos="0.0039677 -0.030489 -0.16927" mass="4.4248" fullinertia="0.043987 0.043228 0.0093012 9.6727e-05 -0.00013712 -0.0033401"/>
+              <inertial pos="0.004017 -0.030453 -0.17004" mass="4.3959" fullinertia="0.044868 0.044114 0.0095984 9.7925e-05 -0.00015265 -0.0033587"/>
               <geom name="r_shin_g" type="box" pos="0 -0.0255 -0.18294" size="0.056 0.0375 0.2389" rgba="0.604 0.631 0.671 1" class="vis"/>
               <geom name="r_ankle_a_g" type="cylinder" fromto="0 -0.03 -0.15 0 0.0241 -0.15" size="0.0490" rgba="0.17 0.19 0.21 1" class="vis"/>
               <geom name="r_ankle_b_g" type="cylinder" fromto="0 -0.042 -0.15 0 -0.0961 -0.15" size="0.0490" rgba="0.17 0.19 0.21 1" class="vis"/>
-              <geom name="r_crank_a_g" type="box" pos="-0.019887 0.0311 -0.15" size="0.045885 0.007 0.025998" rgba="0.498 0.529 0.573 1" class="vis"/>
-              <geom name="r_crank_b_g" type="box" pos="-0.019887 -0.1031 -0.15" size="0.045885 0.007 0.025998" rgba="0.498 0.529 0.573 1" class="vis"/>
-              <geom name="r_rod_a_g" type="box" pos="-0.054886 0.044143 -0.27" size="0.010114 0.0049574 0.135" rgba="0.722 0.745 0.780 1" class="vis"/>
-              <geom name="r_rod_b_g" type="box" pos="-0.054886 -0.11606 -0.27" size="0.010114 0.0049574 0.135" rgba="0.722 0.745 0.780 1" class="vis"/>
+              <geom name="r_crank_a_g" type="box" pos="-0.019887 0.033 -0.15" size="0.045885 0.007 0.025998" rgba="0.498 0.529 0.573 1" class="vis"/>
+              <geom name="r_crank_b_g" type="box" pos="-0.019887 -0.105 -0.15" size="0.045885 0.007 0.025998" rgba="0.498 0.529 0.573 1" class="vis"/>
+              <geom name="r_rod_a_g" type="box" pos="-0.054886 0.045093 -0.27" size="0.010114 0.0057553 0.13503" rgba="0.722 0.745 0.780 1" class="vis"/>
+              <geom name="r_rod_b_g" type="box" pos="-0.054886 -0.11701 -0.27" size="0.010114 0.0057553 0.13503" rgba="0.722 0.745 0.780 1" class="vis"/>
               <geom name="r_shin_guard_g" type="ellipsoid" pos="0.047962 -0.035999 -0.2025" size="0.025962 0.060585 0.1375" rgba="0.910 0.918 0.929 1" contype="0" conaffinity="0" mass="0"/>
               <geom name="r_shin_guard_c" type="box" pos="0.047962 -0.035999 -0.2025" size="0.025962 0.060585 0.1375" rgba="0 0 0 0" class="vis" group="3"/>
+              <geom name="r_pitch_brg_in_g" type="box" pos="4.8609e-06 -0.0185 -0.4" size="0.010495 0.0025 0.010498" rgba="0.788 0.808 0.839 1" class="vis"/>
+              <geom name="r_pitch_brg_out_g" type="box" pos="4.8609e-06 -0.0535 -0.4" size="0.010495 0.0025 0.010498" rgba="0.788 0.808 0.839 1" class="vis"/>
               <body name="right_ankle_cross" pos="0 -0.036 -0.4">
                 <joint name="right_ankle_y" axis="0 1 0" range="-30 45" armature="0.005"/>
                 <inertial pos="1.8021e-08 -1.5108e-10 5.9145e-09" mass="0.0828" fullinertia="1.2672e-05 1.9677e-05 1.8123e-05 -1.7012e-11 1.3376e-11 1.4029e-13"/>
                 <geom name="r_cross_g" type="box" pos="0 0 0" size="0.021 0.014 0.015" rgba="0.498 0.529 0.573 1" class="vis"/>
                 <body name="right_foot" pos="0 0 0">
                   <joint name="right_ankle_x" axis="1 0 0" range="-20 20" armature="0.005"/>
-                  <inertial pos="0.036403 -6.464e-07 -0.053769" mass="0.9941" fullinertia="0.0017096 0.006432 0.0077447 8.596e-09 0.00018486 5.7195e-09"/>
+                  <inertial pos="0.035928 -6.4021e-07 -0.053067" mass="1.0072" fullinertia="0.0017478 0.0064948 0.00777 8.8194e-09 0.00021023 5.3889e-09"/>
                   <geom name="right_foot_sole" type="box" pos="0.04 0 -0.055" size="0.13 0.065 0.015" rgba="0.16 0.18 0.2 1" friction="1.2 0.02 0.002" condim="3"/>
+                  <geom name="r_roll_brg_front_g" type="box" pos="0.0245 0 0" size="0.0025 0.0095 0.0095" rgba="0.788 0.808 0.839 1" class="vis"/>
+                  <geom name="r_roll_brg_back_g" type="box" pos="-0.0245 0 0" size="0.0025 0.0095 0.0095" rgba="0.788 0.808 0.839 1" class="vis"/>
                   <site name="right_ankle_site" pos="0 0 0" size="0.012" rgba="0 1 0.9 1"/>
                   <site name="right_toe" pos="0.14 0 -0.064" size="0.02" rgba="0 1 0.9 0.6"/>
                   <site name="right_heel" pos="-0.06 0 -0.064" size="0.02" rgba="0 1 0.9 0.6"/>
@@ -138,9 +146,9 @@
           </body>
         </body>
       </body>
-      <body name="torso" pos="-0 0 0.1341">
+      <body name="torso" pos="-0 0 0.136">
         <joint name="waist_z" axis="0 0 1" range="-60 60" armature="0.005"/>
-        <inertial pos="-0.0004579 5.6797e-08 0.17227" mass="11.8387" fullinertia="0.33258 0.24438 0.18727 5.0775e-07 -0.034296 -2.5459e-07"/>
+        <inertial pos="-0.00045945 5.699e-08 0.17201" mass="11.7987" fullinertia="0.33157 0.24445 0.1865 5.0492e-07 -0.034295 -2.5477e-07"/>
         <geom name="torso_g" type="ellipsoid" pos="-0.0025 0 0.153" size="0.12573 0.18725 0.16371" rgba="0.894 0.906 0.922 1" contype="0" conaffinity="0" mass="0"/>
         <geom name="torso_c" type="box" pos="-0.0025 0 0.153" size="0.1175 0.175 0.153" rgba="0 0 0 0" class="vis" group="3"/>
         <geom name="thor_g" type="box" pos="0.071 0 0.1722" size="0.02845 0.1216 0.0562" rgba="0.227 0.247 0.275 1" class="vis"/>
@@ -156,66 +164,66 @@
         <geom name="visor_g" type="box" pos="0.104 0 0.416" size="0.002 0.082 0.032" rgba="0.078 0.090 0.110 1" class="vis"/>
         <geom name="l_sh_pitch_motor_g" type="cylinder" fromto="0 0.175 0.2459 0 0.2291 0.2459" size="0.0490" rgba="0.17 0.19 0.21 1" class="vis"/>
         <geom name="r_sh_pitch_motor_g" type="cylinder" fromto="0 -0.175 0.2459 0 -0.2291 0.2459" size="0.0490" rgba="0.17 0.19 0.21 1" class="vis"/>
-        <body name="left_shoulder" pos="0 0.2291 0.2459">
+        <body name="left_shoulder" pos="0 0.231 0.2459">
           <joint name="left_shoulder_y" axis="0 1 0" range="-170 60" armature="0.005"/>
-          <inertial pos="-0.011136 0.040768 -0.072754" mass="1.6996" fullinertia="0.0061991 0.0056851 0.0020287 0.00014048 0.0003136 0.00067583"/>
-          <geom name="l_sh_link_g" type="box" pos="0 0.0459 -0.051" size="0.05 0.046 0.101" rgba="0.604 0.631 0.671 1" class="vis"/>
+          <inertial pos="-0.010651 0.040321 -0.071711" mass="1.6712" fullinertia="0.0062322 0.0056886 0.0020999 0.00013247 0.00035487 0.00065618"/>
+          <geom name="l_sh_link_g" type="box" pos="-4.0771e-05 0.045941 -0.0525" size="0.049959 0.049959 0.10248" rgba="0.604 0.631 0.671 1" class="vis"/>
           <geom name="l_sh_roll_motor_g" type="cylinder" fromto="-0.02705 0.0459 -0.105 0.02705 0.0459 -0.105" size="0.0490" rgba="0.17 0.19 0.21 1" class="vis"/>
-          <body name="left_upper_arm_roll" pos="0.02705 0.0459 -0.105">
-            <joint name="left_shoulder_x" axis="1 0 0" range="-10 100" armature="0.005"/>
-            <inertial pos="-0.019461 0.0003013 -0.061998" mass="1.1634" fullinertia="0.0022776 0.0022649 0.0013064 2.6613e-06 -0.00051305 4.5842e-06"/>
-            <geom name="l_arm_roll_g" type="box" pos="-0.030025 0 -0.008507" size="0.042025 0.048 0.056493" rgba="0.604 0.631 0.671 1" class="vis"/>
-            <geom name="l_arm_yaw_motor_g" type="cylinder" fromto="-0.02705 0 -0.065 -0.02705 0 -0.114" size="0.0410" rgba="0.17 0.19 0.21 1" class="vis"/>
-            <body name="left_upper_arm" pos="-0.02705 0 -0.114">
-              <joint name="left_shoulder_z" axis="0 0 1" range="-90 90" armature="0.0025"/>
-              <inertial pos="-0.00029548 0.011827 -0.085274" mass="1.1858" fullinertia="0.0028169 0.0029593 0.0010109 1.4373e-06 -9.0227e-06 -1.7773e-05"/>
-              <geom name="l_upper_arm_g" type="box" pos="0 3.1891e-05 -0.077992" size="0.045 0.041968 0.077992" rgba="0.604 0.631 0.671 1" class="vis"/>
+          <body name="left_upper_arm_roll" pos="0.02895 0.0459 -0.105">
+            <joint name="left_shoulder_x" axis="1 0 0" range="-5 95" armature="0.005"/>
+            <inertial pos="-0.019461 0.00027857 -0.062" mass="1.1634" fullinertia="0.0023163 0.0023038 0.0013842 2.4606e-06 -0.00051306 4.2385e-06"/>
+            <geom name="l_arm_roll_g" type="box" pos="-0.030025 -5.5511e-17 -0.008507" size="0.042025 0.048 0.056493" rgba="0.604 0.631 0.671 1" class="vis"/>
+            <geom name="l_arm_yaw_motor_g" type="cylinder" fromto="-0.02705 -5.5511e-17 -0.065 -0.02705 -5.5511e-17 -0.114" size="0.0410" rgba="0.17 0.19 0.21 1" class="vis"/>
+            <body name="left_upper_arm" pos="-0.02705 -5.5511e-17 -0.114">
+              <joint name="left_shoulder_z" axis="-0 1.1102e-16 1" range="-90 90" armature="0.0025"/>
+              <inertial pos="-0.00027318 0.011826 -0.085274" mass="1.1858" fullinertia="0.0028557 0.0030371 0.0010496 1.329e-06 -8.3425e-06 -1.7816e-05"/>
+              <geom name="l_upper_arm_g" type="box" pos="4.3368e-19 3.1891e-05 -0.077992" size="0.045 0.041968 0.077992" rgba="0.604 0.631 0.671 1" class="vis"/>
               <geom name="l_elbow_motor_g" type="cylinder" fromto="0 0.026 -0.111 0 -0.023 -0.111" size="0.0410" rgba="0.17 0.19 0.21 1" class="vis"/>
               <body name="left_forearm" pos="0 -0.023 -0.111">
-                <joint name="left_elbow" axis="0 1 0" range="-135 5" armature="0.0025"/>
+                <joint name="left_elbow" axis="-0 1 1.1102e-16" range="-135 5" armature="0.0025"/>
                 <inertial pos="-0.00047535 0.007303 -0.16316" mass="1.4216" fullinertia="0.0096621 0.0099256 0.0012019 6.5552e-06 -9.4367e-05 0.00086329"/>
-                <geom name="l_forearm_g" type="box" pos="0 0.017 -0.114" size="0.042 0.029 0.146" rgba="0.604 0.631 0.671 1" class="vis"/>
-                <geom name="l_grip_servo_g" type="box" pos="0 0.021 -0.218" size="0.01425 0.017 0.02325" rgba="0.141 0.153 0.169 1" class="vis"/>
+                <geom name="l_forearm_g" type="box" pos="4.3368e-19 0.017 -0.114" size="0.042 0.029 0.146" rgba="0.604 0.631 0.671 1" class="vis"/>
+                <geom name="l_grip_servo_g" type="box" pos="-4.3368e-19 0.021 -0.218" size="0.01425 0.017 0.02325" rgba="0.141 0.153 0.169 1" class="vis"/>
                 <geom name="l_finger_back_g" type="box" pos="-0.012 0.017 -0.305" size="0.01 0.014 0.045" rgba="0.851 0.867 0.890 1" class="vis"/>
-                <geom name="l_forearm_cover_g" type="ellipsoid" pos="0 0.012 -0.117" size="0.054329 0.037177 0.059" rgba="0.910 0.918 0.929 1" contype="0" conaffinity="0" mass="0"/>
-                <geom name="l_forearm_cover_c" type="box" pos="0 0.012 -0.117" size="0.054329 0.037177 0.059" rgba="0 0 0 0" class="vis" group="3"/>
-                <site name="left_wrist_site" pos="0 0.017 -0.25" size="0.01"/>
+                <geom name="l_forearm_cover_g" type="ellipsoid" pos="-3.0358e-18 0.012 -0.117" size="0.054329 0.037177 0.059" rgba="0.910 0.918 0.929 1" contype="0" conaffinity="0" mass="0"/>
+                <geom name="l_forearm_cover_c" type="box" pos="-3.0358e-18 0.012 -0.117" size="0.054329 0.037177 0.059" rgba="0 0 0 0" class="vis" group="3"/>
+                <site name="left_wrist_site" pos="4.3368e-19 0.017 -0.25" size="0.01"/>
                 <body name="left_finger" pos="0 0.017 -0.26">
                   <joint name="left_grip" type="slide" axis="1 0 0" range="0.000 0.040" damping="2" armature="0.01"/>
-                  <inertial pos="0.011774 4.996e-16 -0.043602" mass="0.0574" fullinertia="4.0245e-05 3.8367e-05 5.6221e-06 3.5237e-19 -5.4149e-07 2.4286e-17"/>
+                  <inertial pos="0.011774 4.4409e-16 -0.043602" mass="0.0574" fullinertia="4.0245e-05 3.8367e-05 5.6221e-06 2.9816e-19 -5.4149e-07 -1.7347e-18"/>
                   <geom name="l_finger_front_g" type="box" pos="0.012 0 -0.045" size="0.01 0.014 0.045" rgba="0.851 0.867 0.890 1" class="vis"/>
                 </body>
               </body>
             </body>
           </body>
         </body>
-        <body name="right_shoulder" pos="0 -0.2291 0.2459">
+        <body name="right_shoulder" pos="0 -0.231 0.2459">
           <joint name="right_shoulder_y" axis="0 1 0" range="-170 60" armature="0.005"/>
-          <inertial pos="-0.011136 -0.040768 -0.072753" mass="1.6996" fullinertia="0.0061992 0.0056852 0.0020287 -0.00014049 0.00031361 -0.00067585"/>
-          <geom name="r_sh_link_g" type="box" pos="0 -0.0459 -0.051" size="0.05 0.046 0.101" rgba="0.604 0.631 0.671 1" class="vis"/>
+          <inertial pos="-0.010651 -0.040321 -0.071711" mass="1.6712" fullinertia="0.0062323 0.0056886 0.0020999 -0.00013246 0.00035488 -0.00065618"/>
+          <geom name="r_sh_link_g" type="box" pos="-4.0771e-05 -0.045859 -0.0525" size="0.049959 0.049959 0.10248" rgba="0.604 0.631 0.671 1" class="vis"/>
           <geom name="r_sh_roll_motor_g" type="cylinder" fromto="-0.02705 -0.0459 -0.105 0.02705 -0.0459 -0.105" size="0.0490" rgba="0.17 0.19 0.21 1" class="vis"/>
-          <body name="right_upper_arm_roll" pos="0.02705 -0.0459 -0.105">
-            <joint name="right_shoulder_x" axis="1 0 0" range="-100 10" armature="0.005"/>
-            <inertial pos="-0.019461 -0.00030143 -0.061998" mass="1.1634" fullinertia="0.0022776 0.0022649 0.0013064 -2.6599e-06 -0.00051305 -4.5744e-06"/>
-            <geom name="r_arm_roll_g" type="box" pos="-0.030025 0 -0.008507" size="0.042025 0.048 0.056493" rgba="0.604 0.631 0.671 1" class="vis"/>
-            <geom name="r_arm_yaw_motor_g" type="cylinder" fromto="-0.02705 0 -0.065 -0.02705 0 -0.114" size="0.0410" rgba="0.17 0.19 0.21 1" class="vis"/>
-            <body name="right_upper_arm" pos="-0.02705 0 -0.114">
-              <joint name="right_shoulder_z" axis="0 0 1" range="-90 90" armature="0.0025"/>
-              <inertial pos="-0.00029548 -0.011827 -0.085274" mass="1.1858" fullinertia="0.0028169 0.0029593 0.0010109 -1.4373e-06 -9.02e-06 1.7772e-05"/>
-              <geom name="r_upper_arm_g" type="box" pos="0 3.1891e-05 -0.077992" size="0.045 0.041968 0.077992" rgba="0.604 0.631 0.671 1" class="vis"/>
+          <body name="right_upper_arm_roll" pos="0.02895 -0.0459 -0.105">
+            <joint name="right_shoulder_x" axis="1 0 0" range="-95 5" armature="0.005"/>
+            <inertial pos="-0.019461 -0.00027871 -0.062" mass="1.1634" fullinertia="0.0023163 0.0023038 0.0013842 -2.4593e-06 -0.00051306 -4.2287e-06"/>
+            <geom name="r_arm_roll_g" type="box" pos="-0.030025 -1.1102e-16 -0.008507" size="0.042025 0.048 0.056493" rgba="0.604 0.631 0.671 1" class="vis"/>
+            <geom name="r_arm_yaw_motor_g" type="cylinder" fromto="-0.02705 -1.1102e-16 -0.065 -0.02705 -1.1102e-16 -0.114" size="0.0410" rgba="0.17 0.19 0.21 1" class="vis"/>
+            <body name="right_upper_arm" pos="-0.02705 -1.1102e-16 -0.114">
+              <joint name="right_shoulder_z" axis="-0 -0 1" range="-90 90" armature="0.0025"/>
+              <inertial pos="-0.00027318 -0.011826 -0.085274" mass="1.1858" fullinertia="0.0028557 0.0030371 0.0010496 -1.329e-06 -8.3399e-06 1.7816e-05"/>
+              <geom name="r_upper_arm_g" type="box" pos="4.3368e-19 3.1891e-05 -0.077992" size="0.045 0.041968 0.077992" rgba="0.604 0.631 0.671 1" class="vis"/>
               <geom name="r_elbow_motor_g" type="cylinder" fromto="0 -0.026 -0.111 0 0.023 -0.111" size="0.0410" rgba="0.17 0.19 0.21 1" class="vis"/>
               <body name="right_forearm" pos="0 0.023 -0.111">
                 <joint name="right_elbow" axis="0 1 0" range="-135 5" armature="0.0025"/>
                 <inertial pos="-0.00047546 -0.007303 -0.16316" mass="1.4216" fullinertia="0.0096621 0.0099256 0.0012018 -6.5518e-06 -9.4373e-05 -0.00086329"/>
-                <geom name="r_forearm_g" type="box" pos="0 -0.017 -0.114" size="0.042 0.029 0.146" rgba="0.604 0.631 0.671 1" class="vis"/>
-                <geom name="r_grip_servo_g" type="box" pos="0 -0.021 -0.218" size="0.01425 0.017 0.02325" rgba="0.141 0.153 0.169 1" class="vis"/>
+                <geom name="r_forearm_g" type="box" pos="4.3368e-19 -0.017 -0.114" size="0.042 0.029 0.146" rgba="0.604 0.631 0.671 1" class="vis"/>
+                <geom name="r_grip_servo_g" type="box" pos="-4.3368e-19 -0.021 -0.218" size="0.01425 0.017 0.02325" rgba="0.141 0.153 0.169 1" class="vis"/>
                 <geom name="r_finger_back_g" type="box" pos="-0.012 -0.017 -0.305" size="0.01 0.014 0.045" rgba="0.851 0.867 0.890 1" class="vis"/>
-                <geom name="r_forearm_cover_g" type="ellipsoid" pos="0 -0.012 -0.117" size="0.054329 0.037177 0.059" rgba="0.910 0.918 0.929 1" contype="0" conaffinity="0" mass="0"/>
-                <geom name="r_forearm_cover_c" type="box" pos="0 -0.012 -0.117" size="0.054329 0.037177 0.059" rgba="0 0 0 0" class="vis" group="3"/>
-                <site name="right_wrist_site" pos="0 -0.017 -0.25" size="0.01"/>
+                <geom name="r_forearm_cover_g" type="ellipsoid" pos="-3.0358e-18 -0.012 -0.117" size="0.054329 0.037177 0.059" rgba="0.910 0.918 0.929 1" contype="0" conaffinity="0" mass="0"/>
+                <geom name="r_forearm_cover_c" type="box" pos="-3.0358e-18 -0.012 -0.117" size="0.054329 0.037177 0.059" rgba="0 0 0 0" class="vis" group="3"/>
+                <site name="right_wrist_site" pos="4.3368e-19 -0.017 -0.25" size="0.01"/>
                 <body name="right_finger" pos="0 -0.017 -0.26">
                   <joint name="right_grip" type="slide" axis="1 0 0" range="0.000 0.040" damping="2" armature="0.01"/>
-                  <inertial pos="0.011774 4.996e-16 -0.043602" mass="0.0574" fullinertia="4.0245e-05 3.8367e-05 5.6221e-06 3.7947e-19 -5.4149e-07 3.1225e-17"/>
+                  <inertial pos="0.011774 -5.5511e-17 -0.043602" mass="0.0574" fullinertia="4.0245e-05 3.8367e-05 5.6221e-06 5.6921e-19 -5.4149e-07 8.6736e-18"/>
                   <geom name="r_finger_front_g" type="box" pos="0.012 0 -0.045" size="0.01 0.014 0.045" rgba="0.851 0.867 0.890 1" class="vis"/>
                 </body>
               </body>

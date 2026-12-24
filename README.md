@@ -88,7 +88,7 @@ cd workspace/morty && tulpa fpga/testbench.rav && tulpa board/motherboard.rav &&
 
 ## Kestrel: the full-size biped from CAD
 
-`workspace/kestrel/` drives `models/kestrel.xml`, a 57.3 kg, 1.67 m biped generated from the 3D Builds
+`workspace/kestrel/` drives `models/kestrel.xml`, a 58.3 kg, 1.67 m biped generated from the 3D Builds
 CAD model: every link's mass and inertia come from the real parts (RobStride RS04, RS03 and RS06
 actuators, Jetson AGX Thor, Livox Mid-360, RealSense D455). Its controller stands with joint PD,
 gravity compensation and a capture-point ankle and hip strategy at 250 Hz. It holds through
