@@ -103,6 +103,11 @@ struct Editor {
     explorer_box: list = [0, 0, 0, 0]
     panel_box: list = [0, 0, 0, 0]
     quit_confirmed: bool = false
+    after_save_as: any = nil
+    opened: int = 0                  # counts open() calls, so a view can tell a file was picked
+    save_as_target: any = nil        # the buffer Save as was opened for (nil: the active one)
+    before_quit: any = nil           # the workbench's clean-up, run once the quit is certain        # what to finish once Save as has saved (close, quit, ...)
+    run_src: str? = nil             # the file the running program came from
     _project_files: list = []
     _project_time: int = -100000
     tab_width: int = 4
@@ -193,6 +198,7 @@ struct Editor {
     # Opens a file in a tab (or switches to it). A path that doesn't exist opens as a new file
     # that is created on save.
     fn open(self, path, line = nil, col = nil) {
+        self.opened += 1
         let p = abs_path(path)
         let i = self.index_of(p)
         if i >= 0 {
@@ -245,7 +251,7 @@ struct Editor {
             self.say(f"Couldn't save {b.name}: {err}", "error")
             return false
         }
-        b.saved_version = b.version
+        b.mark_saved()
         b.mtime = os::stat(b.path).mtime
         b.seal()
         self._dir_cache = {}
@@ -261,8 +267,30 @@ struct Editor {
         ok
     }
 
-    fn save_as(self) {
-        let b = self.buf()
+    # Saves every changed buffer, asking in turn for a name for each untitled one, then calls
+    # done(true). A failed save calls done(false); a cancelled Save as calls nothing.
+    fn save_all_then(self, done) {
+        for b in self.buffers {
+            if b.dirty() and b.path != nil and not self.save(b) {
+                done(false)
+                return
+            }
+        }
+        for i, b in enumerate(self.buffers) {
+            if b.dirty() and b.path == nil {
+                self.active = i
+                self.save_as(|x| self.save_all_then(done), b)
+                return
+            }
+        }
+        done(true)
+    }
+
+    # then(b) runs after Save as has saved b
+    fn save_as(self, then = nil, target = nil) {
+        self.after_save_as = then
+        self.save_as_target = target
+        let b = if target != nil { target } else { self.buf() }
         let start = if b.path != nil { pretty_path(b.path) } else { pretty_path(join_path(self.root, b.name)) }
         self.open_overlay("save_as", "Save as", start, [])
     }
@@ -273,7 +301,13 @@ struct Editor {
         if b.dirty() and not force {
             self.active = i
             self.confirm(f"{b.name} has unsaved changes", [
-                {"label": "Save", "detail": "Save, then close the tab", "run": || { if self.save(b) { self.close_tab(self.index_by_obj(b), true) } }},
+                {"label": "Save", "detail": "Save, then close the tab", "run": || {
+                    if b.path == nil {
+                        self.save_as(|x| self.close_tab(self.index_by_obj(x), true), b)
+                    } elif self.save(b) {
+                        self.close_tab(self.index_by_obj(b), true)
+                    }
+                }},
                 {"label": "Don't save", "detail": "Close and lose the changes", "run": || self.close_tab(self.index_by_obj(b), true)},
                 {"label": "Cancel", "detail": "Keep the tab open", "run": || nil},
             ])
@@ -286,7 +320,7 @@ struct Editor {
     }
 
     fn index_by_obj(self, b) {
-        for i, x in enumerate(self.buffers) { if x == b { return i } }
+        for i, x in enumerate(self.buffers) { if x.uid == b.uid { return i } }
         -1
     }
 
@@ -297,13 +331,23 @@ struct Editor {
     }
 
     # Asked when the window is closed: true lets it close.
+    fn _quit_now(self) {
+        self.quit_confirmed = true
+        if self.before_quit != nil { self.before_quit() }
+        self.app.quit()
+    }
+
     fn request_quit(self) {
         let dirty = self.buffers.filter(|b| b.dirty())
         if len(dirty) == 0 or self.quit_confirmed { return true }
         let names = dirty.map(|b| b.name).join(", ")
         self.confirm(f"Unsaved changes in {names}", [
-            {"label": "Save all and quit", "detail": "", "run": || { if self.save_all() and self.buffers.all(|b| not b.dirty()) { self.quit_confirmed = true; self.app.quit() } }},
-            {"label": "Quit without saving", "detail": "The changes are lost", "run": || { self.quit_confirmed = true; self.app.quit() }},
+            {"label": "Save all and quit", "detail": "", "run": || {
+                self.save_all_then(|ok| {
+                    if ok and self.buffers.all(|b| not b.dirty()) { self._quit_now() }
+                })
+            }},
+            {"label": "Quit without saving", "detail": "The changes are lost", "run": || self._quit_now()},
             {"label": "Cancel", "detail": "Keep editing", "run": || nil},
         ])
         false
@@ -356,6 +400,7 @@ struct Editor {
         self.panel_scroll = 0.0
         self._run_tail = ""
         self._run_err_tail = ""
+        self.run_src = b.path
         try {
             self.run_proc = proc::start(self.tulpa_exe(), [b.path], {"cwd": dirname(b.path)})
             self.run_started = millis()
@@ -419,8 +464,10 @@ struct Editor {
             for l in self.panel_lines {
                 let d = parse_runtime_error(l)
                 if d != nil {
-                    let b = self.buf()
-                    if b.path != nil { self.diags[b.path] = [d] }
+                    # the file the run came from, even if another tab is showing now
+                    let src = self.run_src
+                    if src == nil and self.buf().path != nil { src = self.buf().path }
+                    if src != nil { self.diags[src] = [d] }
                     break
                 }
             }
@@ -551,14 +598,18 @@ struct Editor {
                 }
                 if full.strip() == "" or full.ends_with("/") { self.say("Type a file name", "error"); return }
                 let p = abs_path(full)
-                let b = self.buf()
+                let b = if self.save_as_target != nil and self.index_by_obj(self.save_as_target) >= 0 { self.save_as_target } else { self.buf() }
                 let other = self.index_of(p)
-                if other >= 0 and self.buffers[other] != b { self.say(f"{basename(p)} is open in another tab", "error"); return }
+                # a rejected name leaves the dialog open for the same buffer
+                if other >= 0 and self.buffers[other].uid != b.uid { self.say(f"{basename(p)} is open in another tab", "error"); return }
+                self.save_as_target = nil
                 self.close_overlay()
                 b.path = p
                 b.name = basename(p)
                 if b.lang != lang_for(p) { b.lang = lang_for(p); b.hl = Highlighter(lang: b.lang) }
-                self.save(b)
+                let then = self.after_save_as
+                self.after_save_as = nil
+                if self.save(b) and then != nil { then(b) }
             },
             _ => {},
         }
@@ -1104,7 +1155,7 @@ fn commands(ed) {
         {"id": "quick", "label": "Go to file…", "keys": "Ctrl+P", "run": || ed.quick_open()},
         {"id": "save", "label": "Save", "keys": "Ctrl+S", "run": || ed.save()},
         {"id": "save_as", "label": "Save as…", "keys": "Ctrl+Shift+S", "run": || ed.save_as()},
-        {"id": "save_all", "label": "Save all", "keys": "Ctrl+Alt+S", "run": || { ed.save_all(); ed.say("Saved all files") }},
+        {"id": "save_all", "label": "Save all", "keys": "Ctrl+Alt+S", "run": || ed.save_all_then(|ok| { if ok { ed.say("Saved all files") } })},
         {"id": "close", "label": "Close tab", "keys": "Ctrl+W", "run": || ed.close_tab()},
         {"id": "next_tab", "label": "Next tab", "keys": "Ctrl+Tab", "run": || ed.switch_tab(1)},
         {"id": "prev_tab", "label": "Previous tab", "keys": "Ctrl+Shift+Tab", "run": || ed.switch_tab(-1)},
@@ -1142,7 +1193,7 @@ fn commands(ed) {
         {"id": "upper", "label": "Transform to uppercase", "keys": "", "run": || { let x = b(); if x.has_sel() { let s = x.sel(); x.insert(x.sel_text().upper(), "edit"); x.select(s[0], x.cur) } }},
         {"id": "lower", "label": "Transform to lowercase", "keys": "", "run": || { let x = b(); if x.has_sel() { let s = x.sel(); x.insert(x.sel_text().lower(), "edit"); x.select(s[0], x.cur) } }},
         {"id": "tabs", "label": "Convert indentation to spaces", "keys": "", "run": || tabs_to_spaces(ed)},
-        {"id": "eol", "label": "Toggle line endings (LF / CRLF)", "keys": "", "run": || { let x = b(); x.crlf = not x.crlf; x.version += 1; ed.say(if x.crlf { "CRLF line endings" } else { "LF line endings" }) }},
+        {"id": "eol", "label": "Toggle line endings (LF / CRLF)", "keys": "", "run": || { let x = b(); x.crlf = not x.crlf; x.version += 1; x.meta_dirty = true; ed.say(if x.crlf { "CRLF line endings" } else { "LF line endings" }) }},
         {"id": "case", "label": "Toggle match case in find", "keys": "Alt+C", "run": || { ed.find_case = not ed.find_case }},
         {"id": "reload", "label": "Reload file from disk", "keys": "", "run": || reload(ed)},
         {"id": "quit", "label": "Quit", "keys": "Ctrl+Q", "run": || { if ed.request_quit() { ed.app.quit() } }},
@@ -1223,6 +1274,17 @@ fn tabs_to_spaces(ed) {
 fn reload(ed) {
     let b = ed.buf()
     if b.path == nil or not os::is_file(b.path) { ed.say("This file isn't on disk yet"); return }
+    if b.dirty() {
+        ed.confirm(f"{b.name} has unsaved changes", [
+            {"label": "Reload", "detail": "Lose the changes and read the file from disk", "run": || reload_now(ed, b)},
+            {"label": "Cancel", "detail": "Keep the changes", "run": || nil},
+        ])
+        return
+    }
+    reload_now(ed, b)
+}
+
+fn reload_now(ed, b) {
     let c = b.cur
     b.set_text(read_file(b.path))
     b.mtime = os::stat(b.path).mtime

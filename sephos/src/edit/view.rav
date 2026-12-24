@@ -87,7 +87,7 @@ fn find_bar(ed) {
     let label = if ed.find_q.text == "" { "" } else { if n == 0 { "No results" } else { f"{n} {if n == 1 { 'match' } else { 'matches' }}" } }
     let field = |f, which, w| Canvas(|bx| field_ops(ed, f, bx, ed.focus == which), key: f"field-{which}",
                                      style: Style(width: w, height: 26),
-                                     on_mouse: |e| { if e.type == "mousedown" { ed.focus = which; f.cur = f.col_at(e.x - e.box[0] - 8, ed.cw); f.anchor = nil } })
+                                     on_mouse: |e| { if e.type == "mousedown" { ed.focus = which; f.cur = field_hit(ed, f, e); f.anchor = nil } })
     Column([
         Row([
             Text("Find", style: Style(font_size: 12, color: T.dim, width: 56)),
@@ -115,7 +115,7 @@ fn find_bar(ed) {
 # Matches of the find text in the active buffer, cached per buffer version.
 fn match_count(ed) {
     let b = ed.buf()
-    let k = f"{ed.active}|{b.version}|{ed.find_case}|{ed.find_q.text}"
+    let k = f"{b.uid}|{b.version}|{ed.find_case}|{ed.find_q.text}"
     if ed.get_cache("count_key") == k { return ed.get_cache("count") }
     let n = b.count_matches(ed.find_q.text, ed.find_case)
     ed.set_cache("count_key", k)
@@ -360,6 +360,15 @@ fn welcome(ed, box, tx) {
 }
 
 # A one-line input: background, selection, text, caret.
+# The column under a click in a field, with the same character width and scroll that
+# field_ops draws it with
+fn field_hit(ed, f, e) {
+    let cw = ed.measure_small()
+    let pad = 8
+    let off = max(0.0, (f.cur + 2) * cw - (e.box[2] - pad * 2))
+    f.col_at(e.x - e.box[0] - pad + off, cw)
+}
+
 fn field_ops(ed, f, box, focused) {
     let cw = ed.measure_small()
     let fs = 13

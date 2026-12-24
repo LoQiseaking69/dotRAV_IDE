@@ -31,10 +31,23 @@ fn make_ide(args, width = 1200, height = 700, home = nil) {
         let path = a
         let line = nil
         let col = nil
-        let parts = a.split(":")
-        if len(parts) >= 2 and not os::exists(a) {
-            try { line = int(parts[1]); path = parts[0] } catch e { }
-            if len(parts) >= 3 { try { col = int(parts[2]) } catch e { } }
+        # FILE:LINE or FILE:LINE:COL, read from the right so a path may hold colons
+        if not os::exists(a) {
+            let parts = a.split(":")
+            let n = len(parts)
+            let nums = []
+            while n > 1 and len(nums) < 2 {
+                let v = nil
+                try { v = int(parts[n - 1]) } catch e { }
+                if v == nil { break }
+                nums.insert(0, v)
+                n -= 1
+            }
+            if len(nums) > 0 {
+                path = ":".join(parts[0..n])
+                line = nums[0]
+                if len(nums) > 1 { col = nums[1] }
+            }
         }
         let p = abs_path(path)
         if os::is_dir(p) { ed.root = p; ed.expanded[p] = true } else { ed.open(p, line, col) }
@@ -62,6 +75,7 @@ fn make_ide(args, width = 1200, height = 700, home = nil) {
     }
     let src = _src_dir()
     ide.attach(ed, home, src)
+    ide.sync_centre()
     [ide, app]
 }
 

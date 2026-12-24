@@ -55,7 +55,13 @@ fn indent_of(line) {
     line[0..i]
 }
 
+let _buffer_uids = [0]
+
+# a number no other buffer of this run has, so caches can tell buffers apart
+fn next_buffer_uid() { _buffer_uids[0] += 1; _buffer_uids[0] }
+
 struct Buffer {
+    uid: int = next_buffer_uid()
     lines: list = [""]
     path: str? = nil
     name: str = "untitled"
@@ -65,8 +71,11 @@ struct Buffer {
     goal: int? = nil             # visual column kept while moving up and down
     undo_stack: list = []
     redo_stack: list = []
-    version: int = 0
-    saved_version: int = 0
+    version: int = 0             # counts every change, undo and redo included (for caches)
+    step_seq: int = 0            # last undo-step identity handed out
+    saved_sid: int = 0           # the undo step the file on disk matches (0: no step)
+    base_sid: int = 0            # the state under the oldest undo step kept (old steps are dropped)
+    meta_dirty: bool = false     # a change outside the undo history, such as line endings
     crlf: bool = false
     scroll_top: float = 0.0      # first visible line (fractional while scrolling smoothly)
     scroll_left: float = 0.0     # pixels
@@ -76,7 +85,19 @@ struct Buffer {
     _last_kind: str = ""
     _last_time: int = 0
 
-    fn dirty(self) { self.version != self.saved_version }
+    # Dirty compares history states, not counts: after saving, undoing and typing something
+    # else, the buffer is at a new step and so dirty, even with as many edits as before.
+    fn state_id(self) { if len(self.undo_stack) > 0 { self.undo_stack[-1].sid } else { self.base_sid } }
+    fn dirty(self) { self.state_id() != self.saved_sid or self.meta_dirty }
+    fn mark_saved(self) {
+        self.saved_sid = self.state_id()
+        self.meta_dirty = false
+        self._last_kind = ""
+    }
+    fn _new_sid(self) {
+        self.step_seq += 1
+        self.step_seq
+    }
     fn line_count(self) { len(self.lines) }
     fn line(self, i) { self.lines[i] }
     fn text(self) { self.lines.join(if self.crlf { "\r\n" } else { "\n" }) }
@@ -91,8 +112,10 @@ struct Buffer {
         self.anchor = nil
         self.undo_stack = []
         self.redo_stack = []
-        self.version = 0
-        self.saved_version = 0
+        self.version += 1
+        self.saved_sid = 0
+        self.base_sid = 0
+        self.meta_dirty = false
     }
 
     fn clamp_pos(self, p) {
@@ -169,16 +192,22 @@ struct Buffer {
         if old == text { return b }
         let before = {"cur": self.cur, "anchor": self.anchor}
         let e = self._splice(a, b, text)
-        let step = {"edits": [{"at": a, "old": old, "new": text}], "before": before, "after": nil, "kind": kind}
+        let step = {"edits": [{"at": a, "old": old, "new": text}], "before": before, "after": nil, "kind": kind, "sid": 0}
         let now = millis()
         let top = if len(self.undo_stack) > 0 { self.undo_stack[-1] } else { nil }
         let mergeable = kind != "edit" and kind == self._last_kind and top != nil and top.kind == kind and
                         now - self._last_time < MERGE_MS and not text.contains("\n")
-        if mergeable {
+        # never merge into the step the file on disk matches, or the buffer would look clean
+        if mergeable and top.sid != self.saved_sid {
             top.edits.push(step.edits[0])
         } else {
+            step.sid = self._new_sid()
             self.undo_stack.push(step)
-            if len(self.undo_stack) > 1000 { self.undo_stack = self.undo_stack[1..len(self.undo_stack)] }
+            if len(self.undo_stack) > 1000 {
+                # undoing everything kept now lands on the state after the dropped step
+                self.base_sid = self.undo_stack[0].sid
+                self.undo_stack = self.undo_stack[1..len(self.undo_stack)]
+            }
         }
         self.redo_stack = []
         self._last_kind = kind
@@ -203,7 +232,7 @@ struct Buffer {
             self._splice(ed[0], ed[1], ed[2])
             rec.push({"at": ed[0], "old": old, "new": ed[2]})
         }
-        self.undo_stack.push({"edits": rec, "before": before, "after": nil, "kind": kind})
+        self.undo_stack.push({"edits": rec, "before": before, "after": nil, "kind": kind, "sid": self._new_sid()})
         self.redo_stack = []
         self._last_kind = ""
         self.version += 1
@@ -225,7 +254,7 @@ struct Buffer {
         self.redo_stack.push(step)
         self.cur = self.clamp_pos(step.before.cur)
         self.anchor = if step.before.anchor != nil { self.clamp_pos(step.before.anchor) } else { nil }
-        self.version -= 1
+        self.version += 1
         self._last_kind = ""
         true
     }
@@ -526,9 +555,20 @@ struct Buffer {
             fresh.extend(block)
             self.replace([r[0], 0], [r[1] + 1, len(self.lines[r[1] + 1])], fresh.join("\n"), "edit")
         }
-        self.cur = [c[0] + delta, c[1]]
-        self.anchor = if a != nil { [a[0] + delta, a[1]] } else { nil }
+        # a selection that ends at the start of the next line can point past the last line once
+        # the block reaches the end; keep both ends inside the buffer
+        self.cur = self._shift_pos(c, delta)
+        self.anchor = if a != nil { self._shift_pos(a, delta) } else { nil }
         self._after_edit()
+    }
+
+    # p moved down or up by delta lines; past the last line it lands at the end of the text,
+    # so a whole-line selection keeps covering the moved lines
+    fn _shift_pos(self, p, delta) {
+        let l = p[0] + delta
+        let last = len(self.lines) - 1
+        if l > last { return [last, len(self.lines[last])] }
+        self.clamp_pos([l, p[1]])
     }
 
     fn delete_lines(self) {

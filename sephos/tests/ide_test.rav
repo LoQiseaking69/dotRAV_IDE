@@ -4,6 +4,7 @@ from "../src/app" import make_ide
 from "../src/sim" import vane_exe
 from "../src/project" import load_project
 from "../src/builder" import parse_model_json
+from "../src/ide_view" import ide_editor_mouse
 
 fn tmpdir() {
     let d = f"/tmp/ravide-test-{proc::pid()}-{crypto::random_hex(4)}"
@@ -98,7 +99,14 @@ define_test!(terminal_runs_tulpa_commands_and_expressions, {
     run(t, |r| r.key("`", ctrl: true))
     assert_eq!(ide.bottom, "terminal")
     run(t, |r| { r.type_text("$ check main.rav"); r.key("Enter") })
-    assert ide.term_lines.any(|l| l.contains("check main.rav"))
+    # the command's own output, not the echo of what was typed
+    let w = 0
+    while not ide.term_lines.any(|l| l.contains("main.rav: ok")) and w < 200 {
+        ide.tick(millis())
+        time::sleep(0.05)
+        w += 1
+    }
+    assert ide.term_lines.any(|l| l.contains("main.rav: ok"))
     run(t, |r| { r.type_text("6 * 7"); r.key("Enter") })
     let n = 0
     while not ide.term_lines.any(|l| l.strip() == "42") and n < 200 {
@@ -322,5 +330,286 @@ define_test!(a_tulpa_ai_design_in_the_builder_s_shape_becomes_parts, {
     assert_eq!(b.parts.Bodies[1].geom_rgba, "0.4 0.6 0.9 1")
     assert_eq!(b.problems(), [])
     assert parse_model_json("no model here") == nil
+    os::remove_tree(d)
+})
+
+define_test!(undoing_back_to_the_saved_text_is_clean_and_saving_marks_a_new_point, {
+    let d = tmpdir()
+    write_file(f"{d}/main.rav", "let a = 1\n")
+    let t = start([f"{d}/main.rav"])
+    let b = t[0].ed.buf()
+    assert not b.dirty()
+    b.insert("x")
+    assert b.dirty()
+    b.undo()
+    assert not b.dirty()
+    b.insert("y")
+    t[0].ed.save(b)
+    assert not b.dirty()
+    b.insert("z")
+    assert b.dirty()
+    b.undo()
+    assert not b.dirty()
+    b.undo()
+    assert b.dirty()
+    t[0].ed.quit_confirmed = true
+    os::remove_tree(d)
+})
+
+define_test!(a_failed_save_stops_the_run, {
+    let d = tmpdir()
+    write_file(f"{d}/main.rav", "print(\"ran\")\n")
+    let t = start([f"{d}/main.rav"])
+    let ide = t[0]
+    let b = ide.ed.buf()
+    b.insert("# edited\n")
+    # a file in the way of the folder makes the save fail
+    write_file(f"{d}/blocker", "")
+    b.path = f"{d}/blocker/main.rav"
+    ide.run_current("run")
+    assert ide.ed.run_proc == nil
+    assert b.dirty()
+    ide.ed.quit_confirmed = true
+    os::remove_tree(d)
+})
+
+define_test!(a_fixed_problem_goes_away_on_the_next_check, {
+    let d = tmpdir()
+    write_file(f"{d}/main.rav", "let x = \n")
+    let t = start([f"{d}/main.rav"])
+    let ide = t[0]
+    ide.run_current("check")
+    finish_run(t)
+    assert len(ide.ed.diags.get(f"{d}/main.rav", [])) > 0
+    let b = ide.ed.buf()
+    b.set_text("let x = 1\nprint(x)\n")
+    ide.ed.save(b)
+    ide.run_current("check")
+    finish_run(t)
+    assert_eq!(len(ide.ed.diags.get(f"{d}/main.rav", [])), 0)
+    os::remove_tree(d)
+})
+
+define_test!(a_config_with_an_absolute_file_path_keeps_it, {
+    let d = tmpdir()
+    let o = tmpdir()
+    write_file(f"{o}/other.rav", "print(1)\n")
+    write_file(f"{d}/ravide.json", json::encode({"run_configurations": [
+        {"name": "Other", "kind": "run", "file": f"{o}/other.rav"}]}))
+    let p = load_project(d)
+    assert_eq!(p.configs[0].file, f"{o}/other.rav")
+    os::remove_tree(d)
+    os::remove_tree(o)
+})
+
+define_test!(a_vcd_file_can_stay_as_text, {
+    let d = tmpdir()
+    write_file(f"{d}/wave.vcd", "$timescale 1ns $end\n$scope module top $end\n$var wire 1 ! clk $end\n$upscope $end\n$enddefinitions $end\n#0\n0!\n#5\n1!\n")
+    let t = start([f"{d}/wave.vcd"])
+    let ide = t[0]
+    ide.sync_centre()
+    assert_eq!(ide.centre, "vcd")
+    ide.centre = "editor"
+    ide.vcd_text = ide.ed.buf().path
+    ide.sync_centre()
+    assert_eq!(ide.centre, "editor")
+    os::remove_tree(d)
+})
+
+define_test!(hiding_the_terminal_gives_the_keys_back_to_the_editor, {
+    let d = tmpdir()
+    write_file(f"{d}/main.rav", "print(1)\n")
+    let t = start([d])
+    let ide = t[0]
+    run(t, |r| r.key("`", ctrl: true))
+    assert_eq!(ide.focus, "terminal")
+    ide.show_dock("output")
+    assert_eq!(ide.focus, "editor")
+    ide.request_quit()
+    os::remove_tree(d)
+})
+
+define_test!(cancelling_the_quit_keeps_the_terminal_running, {
+    let d = tmpdir()
+    write_file(f"{d}/main.rav", "print(1)\n")
+    let t = start([f"{d}/main.rav"])
+    let ide = t[0]
+    run(t, |r| r.key("`", ctrl: true))
+    run(t, |r| { r.type_text("1 + 1"); r.key("Enter") })
+    assert ide.repl != nil
+    ide.ed.buf().insert("x")
+    assert_eq!(ide.request_quit(), false)
+    assert ide.repl != nil
+    ide.ed.quit_confirmed = true
+    assert ide.request_quit()
+    assert ide.repl == nil
+    os::remove_tree(d)
+})
+
+define_test!(opening_another_folder_reads_its_project, {
+    let d = tmpdir()
+    let e = tmpdir()
+    write_file(f"{d}/main.rav", "print(1)\n")
+    write_file(f"{e}/main.rav", "print(2)\n")
+    write_file(f"{e}/ravide.json", json::encode({"run_configurations": [
+        {"name": "Second", "kind": "run", "file": "main.rav"}]}))
+    let t = start([d])
+    let ide = t[0]
+    ide.run_sel = 3
+    ide.ed.root = e
+    ide.tick(millis())
+    assert_eq!(ide.configs()[0].name, "Second")
+    assert_eq!(ide.run_sel, 0)
+    os::remove_tree(d)
+    os::remove_tree(e)
+})
+
+define_test!(a_vcd_comment_over_several_lines_is_not_read_as_changes, {
+    let d = tmpdir()
+    write_file(f"{d}/wave.vcd", "$scope module top $end\n$var wire 1 ! clk $end\n$upscope $end\n$enddefinitions $end\n#0\n0!\n$comment\n1!\n$end\n#5\n1!\n")
+    let t = start([f"{d}/wave.vcd"])
+    let ide = t[0]
+    ide.sync_centre()
+    assert_eq!(ide.vcd.data.changes["!"], [[0, "0"], [5, "1"]])
+    t[1].render()
+    os::remove_tree(d)
+})
+
+define_test!(the_palette_shows_over_the_waveform, {
+    let d = tmpdir()
+    write_file(f"{d}/wave.vcd", "$scope module top $end\n$var wire 1 ! clk $end\n$upscope $end\n$enddefinitions $end\n#0\n0!\n#5\n1!\n")
+    let t = start([f"{d}/wave.vcd"])
+    let ide = t[0]
+    ide.sync_centre()
+    assert_eq!(ide.centre, "vcd")
+    run(t, |r| r.key("p", ctrl: true, shift: true))
+    assert ide.ed.overlay != nil
+    t[1].render()
+    assert has_text(t, "Save")
+    run(t, |r| r.key("Escape"))
+    assert ide.ed.overlay == nil
+    os::remove_tree(d)
+})
+
+define_test!(a_file_line_and_column_are_read_from_the_right, {
+    let d = tmpdir()
+    write_file(f"{d}/main.rav", "let a = 1\nlet b = 2\nlet c = 3\n")
+    let t = start([f"{d}/main.rav:2:5"])
+    let b = t[0].ed.buf()
+    assert_eq!(b.path, f"{d}/main.rav")
+    assert_eq!(b.cur[0], 1)
+    os::remove_tree(d)
+})
+
+define_test!(dropping_old_undo_steps_keeps_the_file_marked_changed, {
+    let d = tmpdir()
+    write_file(f"{d}/main.rav", "x\n")
+    let t = start([f"{d}/main.rav"])
+    let b = t[0].ed.buf()
+    let i = 0
+    while i < 1005 { b.insert("a", kind: f"k{i}"); i += 1 }
+    while len(b.undo_stack) > 0 { b.undo() }
+    assert b.dirty()
+    t[0].ed.quit_confirmed = true
+    os::remove_tree(d)
+})
+
+define_test!(saving_a_closing_untitled_tab_saves_that_tab, {
+    let d = tmpdir()
+    write_file(f"{d}/main.rav", "x\n")
+    let t = start([f"{d}/main.rav"])
+    let ed = t[0].ed
+    ed.new_buffer()
+    let a = ed.buf()
+    a.insert("draft")
+    ed.close_tab(ed.index_by_obj(a))
+    # another tab is picked while the question is up
+    ed.active = 0
+    ed.overlay.items[0].run()
+    ed.overlay.field.set(f"{d}/draft.rav")
+    run(t, |r| r.key("Enter"))
+    assert_eq!(read_file(f"{d}/draft.rav"), "draft")
+    assert_eq!(ed.index_by_obj(a), -1)
+    assert_eq!(ed.buffers[0].path, f"{d}/main.rav")
+    os::remove_tree(d)
+})
+
+define_test!(ctrl_j_hides_the_terminal_and_gives_the_keys_back, {
+    let d = tmpdir()
+    write_file(f"{d}/main.rav", "print(1)\n")
+    let t = start([f"{d}/main.rav"])
+    let ide = t[0]
+    run(t, |r| r.key("`", ctrl: true))
+    assert_eq!(ide.focus, "terminal")
+    run(t, |r| r.key("j", ctrl: true))
+    assert_eq!(ide.focus, "editor")
+    ide.request_quit()
+    os::remove_tree(d)
+})
+
+define_test!(moving_the_last_lines_down_keeps_them_selected, {
+    let d = tmpdir()
+    write_file(f"{d}/main.rav", "a\nb")
+    let t = start([f"{d}/main.rav"])
+    let b = t[0].ed.buf()
+    b.select([0, 0], [1, 0])
+    b.move_lines(1)
+    assert_eq!(b.text(), "b\na")
+    assert_eq!(b.sel_text(), "a")
+    t[0].ed.quit_confirmed = true
+    os::remove_tree(d)
+})
+
+define_test!(a_rejected_save_as_name_keeps_the_closing_tab_as_the_target, {
+    let d = tmpdir()
+    write_file(f"{d}/main.rav", "x\n")
+    let t = start([f"{d}/main.rav"])
+    let ed = t[0].ed
+    ed.new_buffer()
+    let a = ed.buf()
+    a.insert("draft")
+    ed.close_tab(ed.index_by_obj(a))
+    ed.active = 0
+    ed.overlay.items[0].run()
+    ed.overlay.field.set(f"{d}/main.rav")
+    run(t, |r| r.key("Enter"))
+    assert ed.overlay != nil
+    ed.overlay.field.set(f"{d}/draft.rav")
+    run(t, |r| r.key("Enter"))
+    assert_eq!(read_file(f"{d}/draft.rav"), "draft")
+    assert_eq!(ed.index_by_obj(a), -1)
+    os::remove_tree(d)
+})
+
+define_test!(a_vcd_comment_can_end_after_a_tab, {
+    let d = tmpdir()
+    write_file(f"{d}/wave.vcd", "$scope module top $end\n$var wire 1 ! clk $end\n$upscope $end\n$enddefinitions $end\n#0\n0!\n$comment note\t$end\n#5\n1!\n")
+    let t = start([f"{d}/wave.vcd"])
+    let ide = t[0]
+    ide.sync_centre()
+    assert_eq!(ide.vcd.data.changes["!"], [[0, "0"], [5, "1"]])
+    os::remove_tree(d)
+})
+
+define_test!(picking_the_open_file_in_the_open_dialog_leaves_the_diagrams_for_the_editor, {
+    let d = tmpdir()
+    write_file(f"{d}/main.rav", "print(1)\n")
+    let t = start([f"{d}/main.rav"])
+    let ide = t[0]
+    let ed = ide.ed
+    ide.show_machines()
+    assert_eq!(ide.centre, "machines")
+    # Ctrl+O starts in the file's own folder, which lists main.rav
+    ed.open_dialog()
+    assert_eq!(ed.overlay.kind, "open")
+    t[1].render()
+    let g = ed.overlay.geom
+    let row = -1
+    for i, it in enumerate(ed.overlay.items) { if it.get("path", "") == f"{d}/main.rav" { row = i } }
+    assert row >= 0
+    let y = g.list_y + (row - g.first) * g.row_h + g.row_h / 2
+    ide_editor_mouse(ide, {"type": "mousedown", "x": g.x + 40, "y": y, "box": [0, 0, 1200, 700]})
+    assert ed.overlay == nil
+    assert_eq!(ide.centre, "editor")
     os::remove_tree(d)
 })
