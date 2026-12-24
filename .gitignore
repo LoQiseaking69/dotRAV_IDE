@@ -24,3 +24,5 @@ workspace/*/out/*
 !workspace/*/out/.gitkeep
 workspace/*/weights/*
 !workspace/*/weights/.gitkeep
+workspace/gym/runs/
+workspace/kestrel/runs/
