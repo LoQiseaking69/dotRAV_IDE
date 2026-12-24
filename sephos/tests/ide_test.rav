@@ -599,9 +599,9 @@ define_test!(picking_the_open_file_in_the_open_dialog_leaves_the_diagrams_for_th
     let ed = ide.ed
     ide.show_machines()
     assert_eq!(ide.centre, "machines")
-    ed.quick_open()
-    ed.overlay.field.set("main.rav")
-    ed.refresh_overlay()
+    # Ctrl+O starts in the file's own folder, which lists main.rav
+    ed.open_dialog()
+    assert_eq!(ed.overlay.kind, "open")
     t[1].render()
     let g = ed.overlay.geom
     let row = -1
