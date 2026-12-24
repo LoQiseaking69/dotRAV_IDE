@@ -54,3 +54,32 @@ define_test!(torques_stay_inside_each_actuator_s_range, {
     let t = kestrel.Balance().torques(body, {err: [0.0, 0.0], q: [-1.0], dq: [0.0]}, [0.0; 7] + [500.0])
     assert_eq!(t[0], 120.0)
 })
+
+define_test!(toe_torque_stays_inside_its_uneven_range, {
+    let info = {actuators: [{name: "left_toe_motor", qposadr: 7, dofadr: 6, ctrlrange: [-10.0, 12.0]}]}
+    let body = kestrel.Body(info: info)
+    body.q_ref = [-1.0]
+    let t = kestrel.Balance().torques(body, {err: [0.0, 0.0], q: [1.0], dq: [0.0]}, [0.0; 7])
+    assert_eq!(t[0], -10.0)
+})
+
+fn toe_obs(lt, rt, toe_q) {
+    {time: 0.0, qpos: [0.0; 7] + [toe_q, toe_q], qvel: [0.0; 6] + [0.0, 0.0], root_quat: [1.0, 0.0, 0.0, 0.0],
+     bodies: {left_foot: [0.0, 0.1, 0.05], right_foot: [0.0, -0.1, 0.05]},
+     contacts: {left_foot: {force: 100.0}, right_foot: {force: 100.0}, left_toe_link: {force: lt}, right_toe_link: {force: rt}},
+     com: [0.1, 0.0, 0.9], com_vel: [0.0, 0.0, 0.0]}
+}
+
+define_test!(foot_loads_include_the_toes_and_lifted_toes_shorten_the_support, {
+    let info = {actuators: [
+        {name: "left_toe_motor", qposadr: 7, dofadr: 6, ctrlrange: [-10.0, 12.0]},
+        {name: "right_toe_motor", qposadr: 8, dofadr: 7, ctrlrange: [-10.0, 12.0]}]}
+    let body = kestrel.Body(info: info)
+    let flat = kestrel.sense(body, toe_obs(40.0, 30.0, 0.0))
+    assert abs(flat.f_left - 140.0) < 1e-9
+    assert abs(flat.f_right - 130.0) < 1e-9
+    assert abs(flat.centre[0] - 0.04) < 1e-9
+    let up = kestrel.sense(body, toe_obs(0.0, 0.0, -0.5))
+    assert abs(up.centre[0] - (0.112 - 0.09) / 2) < 1e-9
+    assert up.margin < flat.margin
+})
