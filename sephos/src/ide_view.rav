@@ -12,7 +12,7 @@
 
 import "tulpa-ui" as ui
 from "tulpa-ui" import Column, Row, Box, Text, Button, Canvas, Spacer, Style, Grid, rect_op, text_op, image_op
-from "edit/view" import T, MONO, find_bar, draw_editor, draw_panel, field_ops, LANG_DOT
+from "edit/view" import T, MONO, find_bar, draw_editor, draw_panel, field_ops, field_hit, LANG_DOT
 from "edit/editor" import basename, pretty_path, dirname
 from "project" import kind_label
 from "vcd" import value_at, show_value
@@ -310,7 +310,7 @@ fn side(ide) {
     } elif ide.side == "search" {
         let field = |f, which, ph| Canvas(|bx| field_ops(ed, f, bx, ide.focus == which), key: f"ide-field-{which}",
                                        style: Style(height: 28),
-                                       on_mouse: |e| { if e.type == "mousedown" { ide.focus = which; f.cur = f.col_at(e.x - e.box[0] - 8, ed.cw); f.anchor = nil } })
+                                       on_mouse: |e| { if e.type == "mousedown" { ide.focus = which; f.cur = field_hit(ed, f, e); f.anchor = nil } })
         let n = len(ide.search_results)
         body = Column([
             _side_head(ide, "SEARCH", [_btn(ide, "Aa", |e| { ide.search_case = not ide.search_case; ide.do_search() }, "s-case", ide.search_case)]),
@@ -428,7 +428,7 @@ fn centre_tabs(ide) {
         let icon = if b.path != nil and b.path.ends_with(".vcd") { "∿  " } else { "" }
         tabs.push(_tab(ide, icon + b.name, active, f"tab-{i}",
                        |e| { ed.active = idx; ed.focus = "editor"; ed.update_title(); ide.centre = "editor"; ide.sync_centre() },
-                       |e| ed.close_tab(idx), LANG_DOT.get(b.lang, C.dim), b.dirty()))
+                       |e| { ed.close_tab(idx); ide.sync_centre() }, LANG_DOT.get(b.lang, C.dim), b.dirty()))
     }
     if ide.builder != nil {
         tabs.push(_tab(ide, "⬡  Model Builder", ide.centre == "builder", "tab-builder",
@@ -495,6 +495,12 @@ fn breadcrumbs(ide) {
 
 fn centre(ide) {
     let ed = ide.ed
+    # the palette, Open, Save as and confirmations draw on the editor's canvas: show it while
+    # one is open, over whichever view was in front
+    if ed.overlay != nil and ide.centre != "editor" {
+        return Canvas(|b| draw_editor(ed, b), key: "text", style: Style(grow: 1),
+                      on_mouse: |e| ed.editor_mouse(e), on_scroll: |e| ed.editor_scroll(e))
+    }
     if ide.centre == "welcome" { return welcome(ide) }
     if ide.centre == "vcd" and ide.vcd != nil {
         let v = ide.vcd
@@ -504,7 +510,7 @@ fn centre(ide) {
                 Spacer(),
                 _btn(ide, "+", |e| vcd_zoom(ide, 0.5), "vcd-in"), _btn(ide, "−", |e| vcd_zoom(ide, 2.0), "vcd-out"),
                 _btn(ide, "Fit", |e| { ide.vcd["t0"] = 0; ide.vcd["t1"] = ide.vcd.data.end }, "vcd-fit"),
-                _btn(ide, "Text", |e| { ide.centre = "editor" }, "vcd-text"),
+                _btn(ide, "Text", |e| { ide.centre = "editor"; ide.vcd_text = ed.buf().path }, "vcd-text"),
             ], style: Style(height: 36, gap: 4, padding: [0, 12], align: "center", background: C.panel)),
             Canvas(|b| draw_vcd(ide, b), key: "vcd", style: Style(grow: 1),
                    on_mouse: |e| vcd_mouse(ide, e), on_scroll: |e| vcd_scroll(ide, e)),
@@ -539,7 +545,8 @@ fn centre(ide) {
                 _btn(ide, "⟳ Refresh", |e| ide.show_machines(), "mach-refresh"),
                 _btn(ide, "Source", |e| { ide.centre = "editor"; ide.sync_centre() }, "mach-src"),
             ], style: Style(height: 36, gap: 4, padding: [0, 12], align: "center", background: C.panel)),
-            Canvas(|b| draw_machines(ide, b), key: "machines", style: Style(grow: 1)),
+            Canvas(|b| draw_machines(ide, b), key: "machines", style: Style(grow: 1),
+                   on_scroll: |e| machines_scroll(ide, e)),
         ], style: Style(grow: 1))
     }
     Canvas(|b| draw_editor(ed, b), key: "text", style: Style(grow: 1),
@@ -707,7 +714,7 @@ fn bottom(ide) {
     } elif ide.bottom == "proofs" {
         actions = [_btn(ide, "Prove again", |e| ide.run_current("prove"), "proofs-again")]
     }
-    let head = Row(tabs + [Spacer()] + actions + [_btn(ide, "⌄", |e| { ide.bottom_open = false }, "dock-close")],
+    let head = Row(tabs + [Spacer()] + actions + [_btn(ide, "⌄", |e| { ide.bottom_open = false; ide.leave_hidden_field() }, "dock-close")],
                    style: Style(height: 34, gap: 4, padding: [0, 8, 0, 4], align: "stretch", background: C.panel))
     let h = ide.bottom_h
     let body = nil
@@ -821,7 +828,7 @@ fn ai_panel(ide) {
             ], style: Style(gap: 6, align: "center")),
             Row([
                 Canvas(|bx| field_ops(ed, ai.input, bx, ide.focus == "ai"), key: "ai-input", style: Style(grow: 1, height: 34),
-                       on_mouse: |e| { if e.type == "mousedown" { ide.focus = "ai"; ai.input.cur = ai.input.col_at(e.x - e.box[0] - 8, ed.cw); ai.input.anchor = nil } }),
+                       on_mouse: |e| { if e.type == "mousedown" { ide.focus = "ai"; ai.input.cur = field_hit(ed, ai.input, e); ai.input.anchor = nil } }),
                 Box([Text(if busy { "■" } else { "➤" }, style: Style(font_size: 14, color: "#ffffff"))], key: "ai-send",
                     on_click: |e| { if busy { ai.stop() } else { ide.ai_send() } },
                     style: Style(width: 34, height: 34, align: "center", justify: "center", border_radius: 8,
@@ -1211,7 +1218,7 @@ fn builder_page(ide) {
             _label("DESIGN WITH TULPA AI", 11, RAV),
             _para("Describe the robot or scene. Tulpa AI designs it as parts here: bodies, joints, motors and sensors, for you to check, change and save. With parts already here, it changes them.", C.dim),
             Canvas(|bx| field_ops(ed, b.ai_input, bx, ide.focus == "builder"), key: "mb-ai-input", style: Style(height: 34),
-                   on_mouse: |e| { if e.type == "mousedown" { ide.focus = "builder"; b.ai_input.cur = b.ai_input.col_at(e.x - e.box[0] - 8, ed.cw); b.ai_input.anchor = nil } }),
+                   on_mouse: |e| { if e.type == "mousedown" { ide.focus = "builder"; b.ai_input.cur = field_hit(ed, b.ai_input, e); b.ai_input.anchor = nil } }),
             Row([
                 Box([Text(if busy { "■  Stop" } else { "✦  Design" }, style: Style(font_size: 13, color: "#ffffff", font_weight: "bold"))], key: "mb-ai-go",
                     on_click: |e| { if busy { b.ai_stop() } else { ide.builder_design() } },
@@ -1457,7 +1464,8 @@ fn vcd_scroll(ide, e) {
     if e.get("ctrl") == true { vcd_zoom(ide, if e.dy < 0 { 0.8 } else { 1.25 }); return }
     if e.get("shift") == true or abs(e.get("dx", 0.0)) > abs(e.dy) {
         let d = if abs(e.get("dx", 0.0)) > abs(e.dy) { e.dx } else { e.dy }
-        let step = max(1, floor((v.t1 - v.t0) * d / 600))
+        let size = floor(abs(float(v.t1 - v.t0) * d) / 600)
+        let step = if d < 0 { -max(1, size) } else { max(1, size) }
         let t0 = clamp(v.t0 + step, 0, max(0, v.data.end - (v.t1 - v.t0)))
         v["t1"] = t0 + (v.t1 - v.t0)
         v["t0"] = t0
@@ -1478,7 +1486,9 @@ fn draw_machines(ide, box) {
         ops.push(text_op(box.x + 16, box.y + 16, box.w - 32, box.h - 32, m.error, color: C.dim, size: 13))
         return ops
     }
-    let y0 = box.y + 24
+    let scroll = float(m.get("scroll", 0.0))
+    ops.push({"op": "clip", "x": box.x, "y": box.y, "w": box.w, "h": box.h})
+    let y0 = box.y + 24 - scroll
     for mc in m.list {
         ops.push(text_op(box.x + 24, y0, box.w - 48, 22, f"machine {mc.name}", color: RAV, size: 14, family: MONO, weight: "bold"))
         let lay = layout_machine(mc, box.x + 24, y0 + 40, box.w - 48)
@@ -1553,7 +1563,17 @@ fn draw_machines(ide, box) {
         }
         y0 = lay.bottom + 40
     }
+    ops.push({"op": "unclip"})
+    # how far the diagrams reach, so the wheel stops at the last one
+    m["height"] = y0 + scroll - box.y
+    m["view_h"] = box.h
     ops
+}
+
+fn machines_scroll(ide, e) {
+    let m = ide.machines
+    let most = max(0.0, float(m.get("height", 0.0)) - float(m.get("view_h", 0.0)))
+    m["scroll"] = clamp(float(m.get("scroll", 0.0)) + e.dy, 0.0, most)
 }
 
 # columns by distance from the initial state, rows within each column

@@ -30,6 +30,9 @@ struct Ide {
     bottom: str = "output"           # output | problems | terminal
     bottom_open: bool = false
     project: any = nil
+    project_root: str = ""           # the folder self.project was read from
+    vcd_text: str? = nil             # a .vcd file the user chose to read as text
+    _centre_path: str? = nil         # the file sync_centre last saw
     run_sel: int = 0
     run_kind: str = ""               # the kind of the configuration running now
     run_file: str = ""
@@ -89,6 +92,7 @@ struct Ide {
         self.home = home
         self.src_dir = src_dir
         self.project = load_project(ed.root)
+        self.project_root = ed.root
         self.ai.load(home)
         self.load_layout()
         self.projects = find_projects(ed.root)
@@ -182,7 +186,24 @@ struct Ide {
     fn show_dock(self, which) {
         self.bottom = which
         self.bottom_open = true
-        if which == "terminal" { self.focus = "terminal" }
+        if which == "terminal" { self.focus = "terminal" } else { self.leave_hidden_field() }
+    }
+
+    # typing never goes to a field that is no longer on screen
+    fn leave_hidden_field(self) {
+        if self.focus == "terminal" and not (self.bottom_open and self.bottom == "terminal") { self.focus = "editor" }
+        if self.focus == "filter" and not (self.bottom_open and self.bottom == "output") { self.focus = "editor" }
+        if (self.focus == "search" or self.focus == "glob") and not (self.side_open and self.side == "search") { self.focus = "editor" }
+    }
+
+    # Opening another folder changes the editor's root: read that folder's project then
+    fn sync_project(self) {
+        if self.ed.root != self.project_root {
+            self.project = load_project(self.ed.root)
+            self.project_root = self.ed.root
+            self.projects = find_projects(self.ed.root)
+            self.run_sel = 0
+        }
     }
 
     fn toggle_ai(self) {
@@ -599,8 +620,11 @@ struct Ide {
             return
         }
         if self.centre == "welcome" { self.centre = "editor" }
-        # save what is open first, as a run would read it from disk
-        for b in ed.buffers { if b.path != nil and b.dirty() { ed.save(b) } }
+        # save what is open first, as a run would read it from disk; a failed save stops the run
+        # (its error stays on the status line) so it never runs older text than the IDE shows
+        for b in ed.buffers {
+            if b.path != nil and b.dirty() and not ed.save(b) { return }
+        }
         ed.stop_run(quiet: true)
         let argv = config_argv(c)
         ed.panel_title = f"{kind_label(c.kind)} · {c.name}"
@@ -637,8 +661,10 @@ struct Ide {
         ed._run_err_tail = ""
         self.bottom = "output"
         self.bottom_open = true
+        self.leave_hidden_field()
         self.run_kind = c.kind
         self.run_file = c.file
+        ed.run_src = c.file
         try {
             ed.run_proc = proc::start(ed.tulpa_exe(), argv, {"cwd": dirname(c.file), "env": env})
             self._native_next = native_output(c)
@@ -681,6 +707,9 @@ struct Ide {
                     found[p].push(d)
                 }
             }
+            # this run's file starts clean, so problems it no longer reports go away; other
+            # files keep theirs unless this run reports on them
+            if self.run_file != nil { ed.diags[self.run_file] = [] }
             for p in found.keys() { ed.diags[p] = found[p] }
             if len(found) > 0 { self.bottom = "problems" }
         }
@@ -835,6 +864,14 @@ struct Ide {
     # ---- the centre: a .vcd file shows as a waveform, and the Machines view as diagrams ----
     fn sync_centre(self) {
         let b = self.ed.buf()
+        # a different file brings back the waveform for .vcd files
+        if b.path != self._centre_path {
+            self._centre_path = b.path
+            self.vcd_text = nil
+        }
+        if b.path != nil and b.path.ends_with(".vcd") and self.vcd_text == b.path {
+            return
+        }
         if b.path != nil and b.path.ends_with(".vcd") {
             if self.vcd == nil or self.vcd.path != b.path or self.vcd.version != b.version {
                 let data = parse_vcd(b.text())
@@ -850,7 +887,7 @@ struct Ide {
     fn show_machines(self) {
         let b = self.ed.buf()
         if b.path == nil or b.lang != "tulpa" { self.machines = {"path": b.path, "list": [], "error": "Open a saved Tulpa file to see its state machines."}; self.centre = "machines"; return }
-        if b.dirty() { self.ed.save(b) }
+        if b.dirty() and not self.ed.save(b) { return }
         let r = nil
         try { r = proc::run(self.ed.tulpa_exe(), ["graph", b.path], {"timeout": 20, "merge_stderr": true}) } catch err {
             self.machines = {"path": b.path, "list": [], "error": f"Couldn't run tulpa graph: {err}"}
@@ -864,19 +901,20 @@ struct Ide {
     }
 
     fn set_side(self, s) {
-        if self.side == s and self.side_open { self.side_open = false; return }
+        if self.side == s and self.side_open { self.side_open = false; self.leave_hidden_field(); return }
         self.side = s
         self.side_open = true
         self.side_scroll = 0.0
         if s == "search" { self.focus = "search" }
         if s == "machines" { self.show_machines() }
+        self.leave_hidden_field()
     }
 
     fn toggle_bottom(self, which) {
-        if self.bottom_open and self.bottom == which { self.bottom_open = false; if self.focus == "terminal" { self.focus = "editor" }; return }
+        if self.bottom_open and self.bottom == which { self.bottom_open = false; self.leave_hidden_field(); return }
         self.bottom = which
         self.bottom_open = true
-        if which == "terminal" { self.focus = "terminal" }
+        if which == "terminal" { self.focus = "terminal" } else { self.leave_hidden_field() }
     }
 
     # ---- keys ----
@@ -922,7 +960,7 @@ struct Ide {
             self.builder_key(e)
             return
         }
-        if self.focus == "search" or self.focus == "glob" {
+        if (self.focus == "search" or self.focus == "glob") and ed.focus != "overlay" {
             let f = if self.focus == "search" { self.search_q } else { self.search_glob }
             if e.key == "Enter" { self.do_search(); return }
             if e.key == "Escape" { self.focus = "editor"; return }
@@ -930,12 +968,12 @@ struct Ide {
             f.key(e, ed.clip())
             return
         }
-        if self.focus == "filter" {
+        if self.focus == "filter" and ed.focus != "overlay" {
             if e.key == "Escape" or e.key == "Enter" { self.focus = "editor"; return }
             self.con_filter.key(e, ed.clip())
             return
         }
-        if self.focus == "terminal" {
+        if self.focus == "terminal" and ed.focus != "overlay" {
             if e.key == "Enter" and e.ctrl { self.send_selection_to_repl(); return }
             if e.key == "Enter" { self.term_submit(); return }
             if e.key == "Escape" { self.focus = "editor"; return }
@@ -1011,6 +1049,7 @@ struct Ide {
     }
 
     fn tick(self, now) {
+        self.sync_project()
         if not self.logo_tried { self.load_logo(); if self.logo_ready { return true } }
         let was = self.ed.run_proc != nil
         let changed = self.ed.tick(now)
@@ -1044,10 +1083,23 @@ struct Ide {
 
     fn request_quit(self) {
         self.save_layout()
+        # the editor may ask about unsaved changes first; Cancel keeps everything running,
+        # and its quit choices run shutdown() on the way out
+        self.ed.before_quit = || self.shutdown()
+        if not self.ed.request_quit() {
+            return false
+        }
+        self.shutdown()
+        true
+    }
+
+    fn shutdown(self) {
         self.ai.stop()
         if self.inspect != nil { self.inspect.stop() }
         if self.repl != nil { try { self.repl.terminate() } catch e { } }
-        self.ed.request_quit()
+        self.repl = nil
+        sim_stop(self.sim)
+        self.sim = nil
     }
 }
 

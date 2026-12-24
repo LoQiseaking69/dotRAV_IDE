@@ -55,7 +55,7 @@ fn load_project(root) {
             for a in c.get("args", []) { args.push(str(a)) }
             let cm = c.get("model", nil)
             proj.configs.push({"name": c.get("name", file), "kind": c.get("kind", "run"),
-                               "file": _join(root, file), "args": args,
+                               "file": if str(file).starts_with("/") { norm_path(str(file)) } else { _join(root, file) }, "args": args,
                                "model": if cm != nil { _model_path(root, cm) } else { proj.model },
                                "realtime": float(c.get("realtime", 0.0))})
         }
