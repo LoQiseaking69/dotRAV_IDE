@@ -1,7 +1,9 @@
 <?xml version="1.0"?>
 <!--
   KESTREL - HermiTech full-size bipedal research robot (successor to Morty).
-  Generated from the 3D Builds CAD model (every part's real geometry and mass): 58.54 kg, 1.67 m.
+  Generated from the 3D Builds CAD model (every part's real geometry and mass): 59.01 kg, 1.67 m.
+  Printed in pieces that fit a 220 x 220 x 250 mm bed; the torso's and feet's joint bands and screws
+  add 0.47 kg, added here to those bodies with their inertia scaled to match (an estimate).
   Actuators: RobStride RS04 (hips, knees), RS03 (hip yaw, waist, ankles, shoulders), RS06 (upper-arm yaw,
   elbows); torque-controlled motors in N*m. Each hand has five fingers on six tendon drives (Actuonix PQ12-R in the forearm); the sim drives each finger's knuckle and the thumb's swing and bend, with each finger's second link held straight, since the real second link follows the first through its tendon. The ankle is a two-rod parallel
   linkage on the real robot; here it is modelled as serial pitch then roll joints, with the linkage's
@@ -83,7 +85,7 @@
                 <geom name="l_cross_g" type="box" pos="0 0 0" size="0.021 0.014 0.015" rgba="0.498 0.529 0.573 1" class="vis"/>
                 <body name="left_foot" pos="0 0 0">
                   <joint name="left_ankle_x" axis="1 0 0" range="-20 20" armature="0.005"/>
-                  <inertial pos="0.035928 -6.3819e-07 -0.053067" mass="1.0072" fullinertia="0.0017478 0.0064948 0.00777 8.897e-09 0.00021023 5.2875e-09"/>
+                  <inertial pos="0.035928 -6.3819e-07 -0.053067" mass="1.0268" fullinertia="0.0017818 0.0066212 0.0079212 9.0701e-09 0.00021432 5.3904e-09"/>
                   <geom name="left_foot_sole" type="box" pos="0.04 0 -0.055" size="0.13 0.065 0.015" rgba="0.16 0.18 0.2 1" friction="1.2 0.02 0.002" condim="3"/>
                   <geom name="l_roll_brg_front_g" type="box" pos="0.0245 0 0" size="0.0025 0.0095 0.0095" rgba="0.788 0.808 0.839 1" class="vis"/>
                   <geom name="l_roll_brg_back_g" type="box" pos="-0.0245 0 0" size="0.0025 0.0095 0.0095" rgba="0.788 0.808 0.839 1" class="vis"/>
@@ -133,7 +135,7 @@
                 <geom name="r_cross_g" type="box" pos="0 0 0" size="0.021 0.014 0.015" rgba="0.498 0.529 0.573 1" class="vis"/>
                 <body name="right_foot" pos="0 0 0">
                   <joint name="right_ankle_x" axis="1 0 0" range="-20 20" armature="0.005"/>
-                  <inertial pos="0.035928 -6.4021e-07 -0.053067" mass="1.0072" fullinertia="0.0017478 0.0064948 0.00777 8.8194e-09 0.00021023 5.3889e-09"/>
+                  <inertial pos="0.035928 -6.4021e-07 -0.053067" mass="1.0268" fullinertia="0.0017818 0.0066212 0.0079212 8.991e-09 0.00021432 5.4938e-09"/>
                   <geom name="right_foot_sole" type="box" pos="0.04 0 -0.055" size="0.13 0.065 0.015" rgba="0.16 0.18 0.2 1" friction="1.2 0.02 0.002" condim="3"/>
                   <geom name="r_roll_brg_front_g" type="box" pos="0.0245 0 0" size="0.0025 0.0095 0.0095" rgba="0.788 0.808 0.839 1" class="vis"/>
                   <geom name="r_roll_brg_back_g" type="box" pos="-0.0245 0 0" size="0.0025 0.0095 0.0095" rgba="0.788 0.808 0.839 1" class="vis"/>
@@ -148,7 +150,7 @@
       </body>
       <body name="torso" pos="-0 0 0.136">
         <joint name="waist_z" axis="0 0 1" range="-60 60" armature="0.005"/>
-        <inertial pos="-0.00033623 -1.2527e-07 0.17184" mass="11.7830" fullinertia="0.33169 0.24476 0.18607 2.6036e-07 -0.03456 -1.6174e-07"/>
+        <inertial pos="-0.00033623 -1.2527e-07 0.17184" mass="12.2185" fullinertia="0.34395 0.25381 0.19295 2.6998e-07 -0.035837 -1.6772e-07"/>
         <geom name="torso_g" type="ellipsoid" pos="-0.0025 0 0.153" size="0.12573 0.18725 0.16371" rgba="0.894 0.906 0.922 1" contype="0" conaffinity="0" mass="0"/>
         <geom name="torso_c" type="box" pos="-0.0025 0 0.153" size="0.1175 0.175 0.153" rgba="0 0 0 0" class="vis" group="3"/>
         <geom name="thor_g" type="box" pos="0.071 0 0.1722" size="0.02845 0.1216 0.0562" rgba="0.227 0.247 0.275 1" class="vis"/>
