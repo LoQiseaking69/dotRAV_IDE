@@ -1,0 +1,260 @@
+# The Inspect view: a compiled program taken apart by Augur, Tulpa's reverse engineering engine
+# (std/augur). It lists the binary's functions, shows each one as pseudocode in which every line
+# cites its address, or as disassembly, its strings, and for programs Tulpa built the .rav source
+# they came from: a bundle's embedded files, or a SephOS kernel's source line for each function,
+# with the kernel audit. The engine runs in src/inspect_worker.rav, a child process, so a large
+# binary never freezes the IDE.
+
+from "edit/field" import Field
+
+const TABS = ["Pseudocode", "Disassembly", "Strings", "Sources", "Audit"]
+const MAGIC = [[0x7f, 0x45, 0x4c, 0x46], [0x4d, 0x5a], [0xcf, 0xfa, 0xed, 0xfe], [0xce, 0xfa, 0xed, 0xfe],
+               [0xca, 0xfe, 0xba, 0xbe], [0x00, 0x61, 0x73, 0x6d]]
+
+# ELF, PE, Mach-O (thin or fat) or WebAssembly, by the first bytes
+fn is_binary(path) {
+    if path == nil or not os::is_file(path) { return false }
+    let st = os::stat(path)
+    if st.size < 4 or st.size > 256000000 { return false }
+    let b = nil
+    try { b = read_bytes(path) } catch e { return false }
+    for m in MAGIC {
+        let ok = true
+        for i in 0..len(m) { if b[i] != m[i] { ok = false } }
+        if ok { return true }
+    }
+    false
+}
+
+struct Inspector {
+    path: str = ""
+    proc: any = nil
+    _out: str = ""
+    _next: int = 1
+    _want: dict = {}                 # request id -> what it was for
+    status: str = ""
+    error: str = ""
+    info: any = nil
+    funcs: list = []
+    kernel: bool = false
+    bundle: bool = false
+    filter: Field = Field(placeholder: "Filter functions")
+    sel: str = ""                    # the selected function's name
+    tab: str = "Pseudocode"
+    code: dict = {}                  # function -> decompile result
+    asm: dict = {}                   # function -> disassembly result
+    strings: any = nil
+    sources: any = nil
+    source_text: dict = {}
+    source_sel: str = ""
+    audit: any = nil
+    line: int = -1                   # the selected pseudocode or disassembly line
+    bytes: any = nil                 # the bytes behind the selected line
+    scroll: float = 0.0
+    list_scroll: float = 0.0
+    changed: bool = true
+
+    fn start(self, tulpa, worker, path, sources = nil) {
+        self.stop()
+        self.path = path
+        self.status = "Analysing…"
+        self.error = ""
+        self.info = nil
+        self.funcs = []
+        self.code = {}
+        self.asm = {}
+        self.strings = nil
+        self.sources = nil
+        self.source_text = {}
+        self.audit = nil
+        self.sel = ""
+        self.line = -1
+        self.bytes = nil
+        try {
+            self.proc = proc::start(tulpa, [worker], {"interactive": true})
+        } catch err {
+            self.proc = nil
+            self.status = ""
+            self.error = f"Couldn't start Augur: {err}"
+            return
+        }
+        let req = {"path": path}
+        if sources != nil { req["sources"] = sources }
+        self.ask("open", req, "open")
+    }
+
+    fn ask(self, op, args, why) {
+        if self.proc == nil { return }
+        let id = self._next
+        self._next += 1
+        let req = {"id": id, "op": op}
+        for k, v in args { req[k] = v }
+        self._want[str(id)] = why
+        try { self.proc.write(json::encode(req) + "\n") } catch e { self.error = f"Augur stopped: {e}" }
+    }
+
+    fn busy(self) { len(self._want) > 0 }
+
+    fn stop(self) {
+        if self.proc != nil { try { self.proc.terminate() } catch e { } }
+        self.proc = nil
+        self._want = {}
+        self._out = ""
+    }
+
+    fn select(self, name) {
+        self.sel = name
+        self.line = -1
+        self.bytes = nil
+        self.scroll = 0.0
+        if self.tab != "Pseudocode" and self.tab != "Disassembly" { self.tab = "Pseudocode" }
+        self.need()
+        self.changed = true
+    }
+
+    fn go(self, tab) {
+        self.tab = tab
+        self.scroll = 0.0
+        self.line = -1
+        self.bytes = nil
+        self.need()
+        self.changed = true
+    }
+
+    # asks the worker for whatever the current tab shows and isn't here yet
+    fn need(self) {
+        if self.info == nil { return }
+        let f = self.sel
+        if self.tab == "Pseudocode" and f != "" and self.code.get(f, nil) == nil and not self._asked("code:" + f) { self.ask("decompile", {"function": f}, "code:" + f) }
+        if self.tab == "Disassembly" and f != "" and self.asm.get(f, nil) == nil and not self._asked("asm:" + f) { self.ask("disasm", {"function": f}, "asm:" + f) }
+        if self.tab == "Strings" and self.strings == nil and not self._asked("strings") { self.ask("strings", {}, "strings") }
+        if self.tab == "Sources" and self.bundle and self.sources == nil and not self._asked("sources") { self.ask("sources", {}, "sources") }
+        if self.tab == "Audit" and self.kernel and self.audit == nil and not self._asked("audit") { self.ask("kernel", {}, "audit") }
+        self.status = if self.busy() { "Working…" } else { "" }
+    }
+
+    fn _asked(self, why) { self._want.values().any(|w| w == why) }
+
+    fn open_source(self, name) {
+        self.source_sel = name
+        if self.source_text.get(name, nil) == nil and not self._asked("src:" + name) { self.ask("source", {"name": name}, "src:" + name) }
+        self.changed = true
+    }
+
+    fn pick_line(self, i) {
+        self.line = i
+        self.bytes = nil
+        let a = self.line_addr(i)
+        if a != nil { self.ask("bytes", {"address": a, "length": 16}, "bytes") }
+        self.changed = true
+    }
+
+    # the address a pseudocode or disassembly line cites, if any
+    fn line_addr(self, i) {
+        if self.tab == "Pseudocode" {
+            let r = self.code.get(self.sel, nil)
+            if r == nil or i < 0 or i >= len(r.lines) { return nil }
+            let a = r.lines[i].get("a", nil)
+            if a == nil { return nil }
+            return if type(a) == "int" { f"{a:#x}" } else { str(a) }
+        }
+        if self.tab == "Disassembly" {
+            let r = self.asm.get(self.sel, nil)
+            if r == nil or i < 0 or i >= len(r.rows) { return nil }
+            return r.rows[i].get("va", nil)
+        }
+        nil
+    }
+
+    fn shown_funcs(self) {
+        let q = self.filter.text.strip().lower()
+        if q == "" { return self.funcs }
+        self.funcs.filter(|f| f.name.lower().contains(q) or f.va.contains(q))
+    }
+
+    # the selected function's Tulpa source line, when Augur mapped one
+    fn tulpa_source(self) {
+        let r = self.code.get(self.sel, nil)
+        if r == nil { return nil }
+        r.get("tulpa_source", nil)
+    }
+
+    # reads the worker's answers; true when something changed
+    fn poll(self) {
+        if self.proc == nil { return false }
+        let got = false
+        try {
+            let o = self.proc.read()
+            if o != nil and o != "" { self._out = self._out + o; got = true }
+        } catch e { }
+        while self._out.contains("\n") {
+            let k = self._out.find("\n")
+            let line = self._out[0..k]
+            self._out = self._out[(k + 1)..len(self._out)]
+            if line.strip() == "" { continue }
+            let m = nil
+            try { m = json::decode(line) } catch e { continue }
+            let id = str(m.get("id", ""))
+            let why = self._want.get(id, "")
+            self._want.pop(id)
+            self._answer(why, m)
+            got = true
+        }
+        if self.proc != nil and self.proc.poll() != nil and len(self._want) > 0 {
+            try { let o = self.proc.read(); if o != nil { self._out = self._out + o } } catch e { }
+            self.error = if self.info == nil { "Augur couldn't analyse this file. It needs a Tulpa with std/augur (Tulpa 3.8 or later)." } else { "Augur stopped." }
+            self.proc = nil
+            self._want = {}
+            got = true
+        }
+        if got {
+            self.status = if self.busy() { "Working…" } else { "" }
+            self.changed = true
+        }
+        got
+    }
+
+    fn _answer(self, why, m) {
+        if not m.get("ok", false) {
+            if why == "open" { self.error = str(m.get("error", "failed")) } else { self.status = str(m.get("error", "")) }
+            return
+        }
+        let r = m.result
+        if why == "open" {
+            self.info = r.info
+            self.funcs = r.functions
+            self.kernel = r.kernel
+            self.bundle = r.bundle
+            # start where the program starts: main, the kernel's kmain, the entry point
+            let first = ""
+            for want in ["main", "kmain", "tulpa_kmain", "_start", "entry"] {
+                if first == "" and self.funcs.any(|f| f.name == want) { first = want }
+            }
+            if first == "" and len(self.funcs) > 0 { first = self.funcs[0].name }
+            if self.kernel { self.tab = "Audit" } elif self.bundle { self.tab = "Sources" }
+            if first != "" { self.sel = first }
+            self.need()
+        } elif why.starts_with("code:") { self.code[why[5..len(why)]] = r }
+        elif why.starts_with("asm:") { self.asm[why[4..len(why)]] = r }
+        elif why == "strings" { self.strings = r.rows }
+        elif why == "sources" {
+            self.sources = r
+            if self.source_sel == "" and r.get("main", nil) != nil { self.open_source(r.main) }
+        }
+        elif why.starts_with("src:") { self.source_text[why[4..len(why)]] = r.text }
+        elif why == "audit" { self.audit = r }
+        elif why == "bytes" { self.bytes = r }
+    }
+
+    # the text Tulpa AI gets when asked about the selected function
+    fn ai_context(self) {
+        let r = self.code.get(self.sel, nil)
+        if r == nil { return nil }
+        let head = f"Augur's pseudocode for {self.sel} in {self.path} ({self.info.format} {self.info.arch}). Each line ends with the address it came from; 'inferred' facts are Augur's reading, not bytes."
+        let src = r.get("tulpa_source", nil)
+        let s = if src != nil { f"\nIts Tulpa source is {src.file}:{src.line}: {src.sig}" } else { "" }
+        head + s + "\n" + r.text
+    }
+}
+
+fn new_inspector() { Inspector() }

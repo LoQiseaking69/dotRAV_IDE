@@ -1,0 +1,55 @@
+# Augur, Tulpa's reverse engineering engine (std/augur), run as a child process for the Inspect
+# view, so analysing a large binary never freezes the IDE.
+#
+#   tulpa inspect_worker.rav        (JSON requests on stdin, one per line)
+#
+# Each request is {"id", "op", ...}; each answer is one line {"id", "ok", "result"} or
+# {"id", "ok": false, "error"}. The binary stays loaded between requests.
+
+import "std/augur" as augur
+
+let s = nil
+
+fn answer(id, r) {
+    if type(r) == "dict" and r.get("error", nil) != nil { print(json::encode({"id": id, "ok": false, "error": str(r.error)})) }
+    else { print(json::encode({"id": id, "ok": true, "result": r})) }
+}
+
+fn handle(req) {
+    let op = req.get("op", "")
+    if op == "open" {
+        s = augur.open(req.path, {store: true})
+        let srcs = req.get("sources", nil)
+        if srcs == nil { srcs = augur.default_sources(req.path) }
+        if len(srcs) > 0 { augur.attach_sources(s, srcs) }
+        let i = augur.info(s)
+        let kernel = "sephos-kernel" in s.img.tags or "multiboot2" in s.img.tags
+        return {"info": i, "functions": augur.functions(s, nil, 0, 1000000).rows, "kernel": kernel,
+                "bundle": s.img.get("bundle", nil) != nil, "sources_attached": len(srcs)}
+    }
+    if s == nil { return {error: "no binary open"} }
+    if op == "decompile" { return augur.decompile(s, req.function) }
+    if op == "disasm" { return augur.disasm(s, req.function) }
+    if op == "strings" { return augur.strings(s, req.get("find", nil), 0, 5000) }
+    if op == "callers" { return augur.callers(s, req.function) }
+    if op == "callees" { return augur.callees(s, req.function) }
+    if op == "bytes" { return augur.bytes_at(s, req.address, req.get("length", 32)) }
+    if op == "sources" { return augur.sources(s) }
+    if op == "source" { return augur.source(s, req.name) }
+    if op == "kernel" { let r = augur.kernel_report(s); return {"report": r, "text": augur.kernel_text(r)} }
+    if op == "rename" { return augur.rename(s, req.function, req.name) }
+    {error: f"unknown request {op}"}
+}
+
+loop {
+    let line = stdin_line()
+    if line == nil { break }
+    if line.strip() == "" { continue }
+    let req = nil
+    try { req = json::decode(line) } catch e { print(json::encode({"id": nil, "ok": false, "error": "the request isn't JSON"})); continue }
+    let id = req.get("id", nil)
+    let r = nil
+    let err = nil
+    try { r = handle(req) } catch e { err = str(e) }
+    if err != nil { print(json::encode({"id": id, "ok": false, "error": err})) } else { answer(id, r) }
+}

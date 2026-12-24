@@ -300,7 +300,7 @@ fn side(ide) {
             Row([Text(ide.project.name.upper(), style: Style(font_size: 12, color: C.accent, font_weight: "bold"))],
                 style: Style(height: 26, padding: [0, 14], align: "center")),
             Canvas(|b| draw_tree(ide, b), key: "explorer", style: Style(grow: 1),
-                   on_mouse: |e| { e["box"] = [e.box[0], e.box[1] - 24, e.box[2], e.box[3] + 24]; ed.explorer_mouse(e); if e.type == "mousedown" { ide.focus = "editor"; if ed.buf().path != nil { ide.centre = "editor"; ide.note_recent(ed.buf().path) }; ide.sync_centre() } },
+                   on_mouse: |e| { e["box"] = [e.box[0], e.box[1] - 24, e.box[2], e.box[3] + 24]; ide.explorer_mouse(e) },
                    on_scroll: |e| ed.explorer_wheel(e)),
             _hline(),
             _side_head(ide, "OUTLINE", [Text(if len(outline) > 0 { str(len(outline)) } else { "" }, style: Style(font_size: 11, color: C.faint))]),
@@ -424,7 +424,7 @@ fn centre_tabs(ide) {
     for i, b in enumerate(ed.buffers) {
         if b.path == nil and b.text() == "" and len(ed.buffers) == 1 and ide.centre == "welcome" { continue }
         let idx = i
-        let active = ide.centre != "welcome" and ide.centre != "machines" and ide.centre != "view3d" and ide.centre != "builder" and i == ed.active
+        let active = ide.centre != "welcome" and ide.centre != "machines" and ide.centre != "view3d" and ide.centre != "builder" and ide.centre != "inspect" and i == ed.active
         let icon = if b.path != nil and b.path.ends_with(".vcd") { "∿  " } else { "" }
         tabs.push(_tab(ide, icon + b.name, active, f"tab-{i}",
                        |e| { ed.active = idx; ed.focus = "editor"; ed.update_title(); ide.centre = "editor"; ide.sync_centre() },
@@ -433,6 +433,10 @@ fn centre_tabs(ide) {
     if ide.builder != nil {
         tabs.push(_tab(ide, "⬡  Model Builder", ide.centre == "builder", "tab-builder",
                        |e| { ide.centre = "builder"; ide.focus = "builder" }, |e| { ide.builder = nil; if ide.centre == "builder" { ide.centre = "editor"; ide.focus = "editor" } }, C.accent))
+    }
+    if ide.inspect != nil {
+        tabs.push(_tab(ide, "⌬  " + basename(ide.inspect.path), ide.centre == "inspect", "tab-inspect",
+                       |e| { ide.centre = "inspect"; ide.focus = "inspect" }, |e| { ide.inspect.stop(); ide.inspect = nil; if ide.centre == "inspect" { ide.centre = "editor"; ide.focus = "editor" } }, C.amber))
     }
     if ide.view3d != nil {
         tabs.push(_tab(ide, "◈  3D View", ide.centre == "view3d", "tab-view3d",
@@ -523,6 +527,9 @@ fn centre(ide) {
     }
     if ide.centre == "builder" and ide.builder != nil {
         return builder_view(ide)
+    }
+    if ide.centre == "inspect" and ide.inspect != nil {
+        return inspect_view(ide)
     }
     if ide.centre == "machines" and ide.machines != nil {
         return Column([
@@ -1673,4 +1680,176 @@ fn draw_terminal(ide, box) {
         ops.push(text_op(box.x + 10, box.y + 4 + k * lh, box.w - 20, lh, l, color: c, size: 12, family: MONO))
     }
     ops
+}
+
+# ---- Inspect: a compiled program taken apart by Augur ----
+
+const INSPECT_LH = 18.0
+
+fn inspect_view(ide) {
+    let ins = ide.inspect
+    let ed = ide.ed
+    let i = ins.info
+    let what = if i == nil { "" } else { f"{i.format} {i.arch} · {len(ins.funcs)} functions" + (if len(i.tags) > 0 { " · " + ", ".join(i.tags) } else { "" }) }
+    let src = ins.tulpa_source()
+    let head = Row([
+        Text("⌬", style: Style(font_size: 15, color: C.amber)),
+        Text(f"Inspect · {basename(ins.path)}", style: Style(font_size: 13, color: C.text, font_weight: "bold")),
+        Text(what, style: Style(font_size: 12, color: C.faint)),
+        Spacer(),
+        if ins.error != "" { Text("⚠ " + ins.error, style: Style(font_size: 12, color: C.amber)) } else { nil },
+        if ins.status != "" { Text(ins.status, style: Style(font_size: 12, color: C.dim)) } else { nil },
+        if src != nil { _ghost(ide, f"Open {basename(src.file)}:{src.line}", |e| ide.inspect_open_source(), "in-src") } else { nil },
+        Box([Text("✦  Ask Tulpa AI", style: Style(font_size: 12, color: RAV))], key: "in-ai", on_click: |e| ide.inspect_ask_ai(),
+            style: Style(padding: [6, 12], border_radius: 6, background: if _hover(ide, "in-ai") { C.violet_bg } else { C.raised }, cursor: "pointer")),
+        _btn(ide, "⟳", |e| { let p = ins.path; ins.path = ""; ide.show_inspect(p) }, "in-reload"),
+    ], style: Style(height: 48, gap: 10, padding: [0, 14], align: "center", background: C.chrome))
+    let left = Column([
+        Box([Canvas(|bx| field_ops(ed, ins.filter, bx, ide.focus == "inspect"), key: "in-filter", style: Style(height: 30),
+                    on_mouse: |e| { if e.type == "mousedown" { ide.focus = "inspect" } })], style: Style(padding: [8, 8, 4, 8])),
+        Canvas(|bx| draw_inspect_funcs(ide, bx), key: "in-funcs", style: Style(grow: 1),
+               on_mouse: |e| inspect_funcs_mouse(ide, e), on_scroll: |e| { ins.list_scroll = max(0.0, ins.list_scroll + e.dy) }),
+    ], style: Style(width: 290, background: C.panel))
+    let tabs = []
+    for t in ["Pseudocode", "Disassembly", "Strings", "Sources", "Audit"] {
+        if t == "Sources" and not ins.bundle { continue }
+        if t == "Audit" and not ins.kernel { continue }
+        let tt = t
+        tabs.push(_btn(ide, t, |e| { ins.go(tt); ide.focus = "inspect" }, "in-tab-" + t, ins.tab == t))
+    }
+    let bar_items = tabs + [Spacer()]
+    if ins.tab == "Sources" and ins.sources != nil {
+        for f in ins.sources.files {
+            let nm = f.name
+            bar_items.push(_btn(ide, nm, |e| ins.open_source(nm), "in-srcf-" + nm, ins.source_sel == nm))
+        }
+    }
+    let foot = inspect_footer(ins)
+    let right = Column([
+        Row(bar_items, style: Style(height: 38, gap: 4, padding: [0, 10], align: "center", background: C.panel)),
+        Canvas(|bx| draw_inspect_body(ide, bx), key: "in-body", style: Style(grow: 1),
+               on_mouse: |e| inspect_body_mouse(ide, e), on_scroll: |e| { ins.scroll = max(0.0, ins.scroll + e.dy) }),
+        if foot != "" { Row([Text(foot, style: Style(font_size: 11, color: C.dim, font_family: MONO))], style: Style(height: 28, padding: [0, 12], align: "center", background: C.chrome)) } else { nil },
+    ], style: Style(grow: 1))
+    Column([head, _hline(), Row([left, _vline(), right], style: Style(grow: 1, align: "stretch"))], style: Style(grow: 1))
+}
+
+# under the code: the bytes behind the selected line, or what Augur inferred
+fn inspect_footer(ins) {
+    if ins.bytes != nil and ins.bytes.get("hex", nil) != nil {
+        return f"{ins.bytes.va} · file offset {ins.bytes.file_offset} · {ins.bytes.section} · {ins.bytes.hex}"
+    }
+    if ins.tab == "Pseudocode" {
+        let r = ins.code.get(ins.sel, nil)
+        if r != nil { return f"{r.status} · {len(r.facts)} facts · click a line for the bytes it came from" }
+    }
+    ""
+}
+
+fn draw_inspect_funcs(ide, box) {
+    let ins = ide.inspect
+    let fs = ins.shown_funcs()
+    let rh = 22.0
+    let ops = [rect_op(box.x, box.y, box.w, box.h, fill: C.panel)]
+    if ins.info == nil {
+        ops.push(text_op(box.x + 14, box.y + 8, box.w - 28, 20, if ins.error != "" { "Nothing to show" } else { "Analysing…" }, color: C.faint, size: 12))
+        return ops
+    }
+    let first = max(0, floor(ins.list_scroll / rh))
+    let vis = ceil(box.h / rh) + 1
+    for i in first..min(len(fs), first + vis) {
+        let f = fs[i]
+        let y = box.y + 2 + i * rh - ins.list_scroll
+        if f.name == ins.sel { ops.push(rect_op(box.x + 4, y, box.w - 8, rh, radius: 5, fill: C.sel)) }
+        ops.push(rect_op(box.x + 12, y + rh / 2 - 3, 6, 6, radius: 3, fill: if f.status == "complete" { C.green } else { C.amber }))
+        ops.push(text_op(box.x + 24, y, box.w - 96, rh, f.name, color: if f.name == ins.sel { C.text } else { "#b7c3d3" }, size: 12))
+        ops.push(text_op(box.x + box.w - 72, y, 64, rh, str(f.size), color: C.faint, size: 11, align: "right"))
+    }
+    ops
+}
+
+fn inspect_funcs_mouse(ide, e) {
+    if e.type != "mousedown" { return }
+    let ins = ide.inspect
+    ide.focus = "inspect"
+    let fs = ins.shown_funcs()
+    let i = floor((e.y - e.box[1] - 2 + ins.list_scroll) / 22.0)
+    if i >= 0 and i < len(fs) { ins.select(fs[i].name) }
+}
+
+# the lines the body shows: [{text, color, a}]
+fn inspect_lines(ins) {
+    let out = []
+    if ins.info == nil { return out }
+    if ins.tab == "Pseudocode" {
+        let r = ins.code.get(ins.sel, nil)
+        if r == nil { return [{"text": if ins.sel == "" { "Pick a function" } else { f"Decompiling {ins.sel}…" }, "color": C.faint}] }
+        if r.get("error", nil) != nil { return [{"text": r.error, "color": C.amber}] }
+        for ln in r.text.split("\n") {
+            let t = ln.strip()
+            out.push({"text": ln, "color": if t.starts_with("//") { C.faint } else { C.text }})
+        }
+        for f in r.facts { out.push({"text": f"// {f.kind}: {f.what}", "color": if f.kind == "read" { C.dim } else { RAV }}) }
+        return out
+    }
+    if ins.tab == "Disassembly" {
+        let r = ins.asm.get(ins.sel, nil)
+        if r == nil { return [{"text": f"Disassembling {ins.sel}…", "color": C.faint}] }
+        for row in r.rows {
+            if row.get("block", nil) != nil {
+                out.push({"text": f"{row.block}:   ; -> {', '.join(row.succ)}  [{row.term}]", "color": C.accent})
+            } else {
+                out.push({"text": f"  {row.va}   {row.bytes.pad_right(30)}  {row.text}", "color": C.text})
+            }
+        }
+        return out
+    }
+    if ins.tab == "Strings" {
+        if ins.strings == nil { return [{"text": "Finding strings…", "color": C.faint}] }
+        for x in ins.strings {
+            let who = if len(x.refs) == 0 { "" } else { "  ← " + ", ".join(x.refs.map(|y| str(y.func or y.from))) }
+            out.push({"text": f"{x.va}  {json::encode(x.text)}{who}", "color": C.text})
+        }
+        if len(out) == 0 { out.push({"text": "No strings found", "color": C.faint}) }
+        return out
+    }
+    if ins.tab == "Sources" {
+        if not ins.bundle { return [{"text": "Not a Tulpa bundle", "color": C.faint}] }
+        let t = ins.source_text.get(ins.source_sel, nil)
+        if t == nil { return [{"text": "Reading the bundle…", "color": C.faint}] }
+        out.push({"text": f"// {ins.source_sel}, read verbatim from the bundle", "color": C.faint})
+        for ln in t.split("\n") { out.push({"text": ln, "color": C.text}) }
+        return out
+    }
+    if ins.tab == "Audit" {
+        if ins.audit == nil { return [{"text": "Auditing the kernel image…", "color": C.faint}] }
+        for ln in ins.audit.text.split("\n") {
+            let t = ln.strip()
+            out.push({"text": ln, "color": if t.starts_with("PASS") { C.green } else { if t.starts_with("FAIL") { C.red } else { C.text } }})
+        }
+        return out
+    }
+    out
+}
+
+fn draw_inspect_body(ide, box) {
+    let ins = ide.inspect
+    let lines = inspect_lines(ins)
+    let ops = [rect_op(box.x, box.y, box.w, box.h, fill: C.bg)]
+    let first = max(0, floor(ins.scroll / INSPECT_LH))
+    let vis = ceil(box.h / INSPECT_LH) + 1
+    for i in first..min(len(lines), first + vis) {
+        let y = box.y + 6 + i * INSPECT_LH - ins.scroll
+        if i == ins.line { ops.push(rect_op(box.x, y, box.w, INSPECT_LH, fill: C.sel)) }
+        ops.push(text_op(box.x + 12, y, box.w - 24, INSPECT_LH, lines[i].text, color: lines[i].color, size: 12, family: MONO))
+    }
+    ops
+}
+
+fn inspect_body_mouse(ide, e) {
+    if e.type != "mousedown" { return }
+    let ins = ide.inspect
+    ide.focus = "inspect"
+    let i = floor((e.y - e.box[1] - 6 + ins.scroll) / INSPECT_LH)
+    if i >= 0 { ins.pick_line(i) }
 }

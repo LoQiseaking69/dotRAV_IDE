@@ -24,6 +24,7 @@ the SephOS dock.
 | **Tulpa terminal** | A live `tulpa repl`; `Ctrl+Enter` in the editor sends the selection to it. |
 | **Tulpa AI** | A chat on the right (`Ctrl+Alt+B`) that talks to the Tulpa AI service, streams the answer in and can attach the open file or the selection. Code blocks have Copy and Insert. Your API key is set with the gear and kept in `~/.config/ravide/tulpa-ai.json`, readable by you only. |
 | **Waveforms and diagrams** | A `.vcd` opens as waveforms with zoom and bus values; `tulpa graph` draws each state machine as a graph of its states and transitions. |
+| **Inspect** | A compiled program taken apart by Augur, Tulpa's reverse engineering engine (`std/augur`): its functions, each as pseudocode that cites the address of every line (click a line for its bytes), its disassembly and strings. A Tulpa bundle shows the exact `.rav` files inside it; a SephOS kernel image shows the kernel audit (Multiboot2, W^X, post-quantum keys, decode coverage) and opens each function's `.rav` line. Click a binary in the Explorer, or Run > Inspect Binary… (`Ctrl+Alt+I`); Run > Inspect Last Build opens the last bundle. **Ask Tulpa AI** sends the function's pseudocode to the Tulpa AI panel. Needs a Tulpa with `std/augur`. |
 | **Layout** | Drag the splitters; the side bar, bottom panel and Tulpa AI panel and their sizes come back next time. View > Reset Layout puts them back. |
 
 Native builds need clang, which SephOS doesn't have yet, so Native and Build say so instead of failing.
@@ -58,7 +59,7 @@ language server, packages, telemetry and network views, and Tulpa AI agent modes
 `Ctrl+B` side bar · `Ctrl+J` bottom panel · ``Ctrl+` `` terminal · `Ctrl+Shift+U` problems ·
 `Ctrl+Alt+B` Tulpa AI · `Ctrl+Shift+L` ask Tulpa AI about the selection ·
 `F5` run the selected target · `Ctrl+F5` run this file · `Ctrl+Shift+T` test · `F7` check ·
-`Ctrl+Alt+P` prove · `Shift+F5` stop. Every other key is Tulpa Edit's.
+`Ctrl+Alt+P` prove · `Ctrl+Alt+I` inspect a binary · `Shift+F5` stop. Every other key is Tulpa Edit's.
 
 ## Running it elsewhere
 
