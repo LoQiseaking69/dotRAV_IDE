@@ -1,8 +1,8 @@
 # Kestrel's body model: actuator table, joint gains and state estimation.
 #
-# Kestrel is the full-size biped made from the 3D Builds CAD model (61.5 kg, 33 actuators:
+# Kestrel is the full-size biped made from the 3D Builds CAD model (64.5 kg, 35 actuators:
 # RobStride RS04 at the hips, knees, shoulder pitch and shoulder roll, RS03 at hip yaw, waist and ankles, RS06 at
-# upper-arm yaw and elbows, and six tendon drives in each forearm for the five-finger hands). Every hinge turns about +x, +y or +z on both sides, so one gain
+# upper-arm yaw and elbows, six tendon drives in each forearm for the five-finger hands, and an air-driven toe on each foot). Every hinge turns about +x, +y or +z on both sides, so one gain
 # and one sign serve the left and the right joint.
 
 const FOOT_HALF_LEN = 0.13
@@ -19,6 +19,8 @@ fn gains(name) {
     if name.contains("shoulder") { return [30.0, 0.8] }
     if name.contains("waist") { return [150.0, 6.0] }
     if name.contains("ankle") { return [300.0, 12.0] }
+    # toes: air cylinders, 12 N·m at most, so a soft spring that keeps the toe flat
+    if name.contains("toe") { return [8.0, 0.1] }
     [400.0, 15.0]
 }
 
