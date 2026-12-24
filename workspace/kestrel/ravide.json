@@ -1,6 +1,6 @@
 {
   "name": "Kestrel",
-  "description": "Full-size biped from the 3D Builds CAD model (64.5 kg, RobStride actuators, Jetson AGX Thor, five-finger hands, air-driven toes): standing balance under shoves with a capture-point controller and gravity compensation, and a two-hand grasp.",
+  "description": "Full-size biped from the 3D Builds CAD model (67.2 kg, RobStride actuators, Jetson AGX Thor, five-finger hands, air-driven toes): standing balance under shoves with a capture-point controller and gravity compensation, and a two-hand grasp.",
   "model": "../../models/kestrel.xml",
   "entry": "main.rav",
   "run_configurations": [
