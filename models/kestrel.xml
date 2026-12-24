@@ -15,7 +15,8 @@
   linkage on the real robot; here it is modelled as serial pitch then roll joints, with the linkage's
   combined torque limits. Armature values are estimates (rotor inertia x gear ratio squared).
   Shoulder: pitch, roll and yaw axes meet at one point; the roll actuator sits in front of the shoulder
-  and its far side turns in a bearing. Shoulder roll keeps Morty's sign: positive swings the left arm out.
+  and its far side turns in a bearing. Shoulder roll keeps Morty's sign: positive swings the left arm out. At zero each arm hangs
+  3 degrees out, clear of the thigh shell, and rolls 6 degrees in at most, where the hand meets the hips.
   Hips and knees: each hip pitch and knee turns on a pin held on both sides (an outboard cheek with a
   bearing at the hip). The knee actuator sits high on the thigh and drives the knee 1:1 through a crank and
   push rod; the crank and rod are lumped into the thigh here, so knee torque and range are unchanged.
@@ -210,8 +211,8 @@
           <inertial pos="0.074029 0.038065 0.010288" mass="2.1871" fullinertia="0.0049011 0.010664 0.0097864 -0.0011345 0.001208 0.00040906"/>
           <geom name="l_sh_link_g" type="box" pos="0.028 0.046 0.008" size="0.108 0.062 0.07" rgba="0.604 0.631 0.671 1" class="vis"/>
           <geom name="l_sh_roll_motor_g" type="cylinder" fromto="0.072 0.046 0 0.128 0.046 0" size="0.0600" rgba="0.17 0.19 0.21 1" class="vis"/>
-          <body name="left_upper_arm_roll" pos="0 0.046 0">
-            <joint name="left_shoulder_x" axis="1 0 0" range="-30 135" armature="0.016"/>
+          <body name="left_upper_arm_roll" pos="0 0.046 0" euler="3 0 0">
+            <joint name="left_shoulder_x" axis="1 0 0" range="-6 135" armature="0.016"/>
             <inertial pos="-0.0014593 0.00024293 -0.090648" mass="1.3349" fullinertia="0.0039992 0.0059517 0.0036795 -4.8247e-07 0.00018675 7.9139e-06"/>
             <geom name="l_arm_roll_g" type="box" pos="0 0 -0.0345" size="0.07175 0.048 0.0705" rgba="0.604 0.631 0.671 1" class="vis"/>
             <geom name="l_arm_yaw_motor_g" type="cylinder" fromto="0 0 -0.105 0 0 -0.154" size="0.0440" rgba="0.17 0.19 0.21 1" class="vis"/>
@@ -222,7 +223,7 @@
               <geom name="l_upper_arm_g" type="box" pos="0 0 -0.1105" size="0.045 0.042 0.1105" rgba="0.604 0.631 0.671 1" class="vis"/>
               <geom name="l_elbow_motor_g" type="cylinder" fromto="0 0.026 -0.176 0 -0.023 -0.176" size="0.0410" rgba="0.17 0.19 0.21 1" class="vis"/>
               <body name="left_forearm" pos="0 -0.023 -0.176">
-                <joint name="left_elbow" axis="-0 1 1.1102e-16" range="-135 5" armature="0.0025"/>
+                <joint name="left_elbow" axis="-0 1 1.1102e-16" range="-130 5" armature="0.0025"/>
                 <inertial pos="0.00123 0.0067483 -0.16102" mass="1.4840" fullinertia="0.0095012 0.009979 0.0011919 2.0606e-06 5.8941e-05 0.00071178"/>
                 <geom name="l_forearm_g" type="box" pos="-1.9762e-05 0.01175 -0.094034" size="0.03998 0.02375 0.12594" rgba="0.604 0.631 0.671 1" class="vis"/>
                 <geom name="l_forearm_cover_g" type="ellipsoid" pos="-3.0358e-18 0.012 -0.117" size="0.054329 0.037177 0.059" rgba="0.827 0.839 0.863 1" contype="0" conaffinity="0" mass="0"/>
@@ -279,8 +280,8 @@
           <inertial pos="0.074029 -0.038065 0.010288" mass="2.1871" fullinertia="0.0049011 0.010663 0.0097864 0.0011345 0.001208 -0.00040906"/>
           <geom name="r_sh_link_g" type="box" pos="0.028 -0.046 0.008" size="0.108 0.062 0.07" rgba="0.604 0.631 0.671 1" class="vis"/>
           <geom name="r_sh_roll_motor_g" type="cylinder" fromto="0.072 -0.046 0 0.128 -0.046 0" size="0.0600" rgba="0.17 0.19 0.21 1" class="vis"/>
-          <body name="right_upper_arm_roll" pos="0 -0.046 0">
-            <joint name="right_shoulder_x" axis="1 0 0" range="-135 30" armature="0.016"/>
+          <body name="right_upper_arm_roll" pos="0 -0.046 0" euler="-3 0 0">
+            <joint name="right_shoulder_x" axis="1 0 0" range="-135 6" armature="0.016"/>
             <inertial pos="-0.0014593 -0.00024275 -0.090648" mass="1.3349" fullinertia="0.0039992 0.0059517 0.0036795 4.637e-07 0.00018675 -7.9129e-06"/>
             <geom name="r_arm_roll_g" type="box" pos="0 0 -0.0345" size="0.07175 0.048 0.0705" rgba="0.604 0.631 0.671 1" class="vis"/>
             <geom name="r_arm_yaw_motor_g" type="cylinder" fromto="0 0 -0.105 0 0 -0.154" size="0.0440" rgba="0.17 0.19 0.21 1" class="vis"/>
@@ -291,7 +292,7 @@
               <geom name="r_upper_arm_g" type="box" pos="0 0 -0.1105" size="0.045 0.042 0.1105" rgba="0.604 0.631 0.671 1" class="vis"/>
               <geom name="r_elbow_motor_g" type="cylinder" fromto="0 -0.026 -0.176 0 0.023 -0.176" size="0.0410" rgba="0.17 0.19 0.21 1" class="vis"/>
               <body name="right_forearm" pos="0 0.023 -0.176">
-                <joint name="right_elbow" axis="0 1 0" range="-135 5" armature="0.0025"/>
+                <joint name="right_elbow" axis="0 1 0" range="-130 5" armature="0.0025"/>
                 <inertial pos="0.00123 -0.0067484 -0.16102" mass="1.4840" fullinertia="0.0095012 0.009979 0.0011919 -2.0621e-06 5.8942e-05 -0.00071178"/>
                 <geom name="r_forearm_g" type="box" pos="-1.9762e-05 -0.01175 -0.094034" size="0.03998 0.02375 0.12594" rgba="0.604 0.631 0.671 1" class="vis"/>
                 <geom name="r_forearm_cover_g" type="ellipsoid" pos="-3.0358e-18 -0.012 -0.117" size="0.054329 0.037177 0.059" rgba="0.827 0.839 0.863 1" contype="0" conaffinity="0" mass="0"/>
