@@ -74,6 +74,7 @@ struct Buffer {
     version: int = 0             # counts every change, undo and redo included (for caches)
     step_seq: int = 0            # last undo-step identity handed out
     saved_sid: int = 0           # the undo step the file on disk matches (0: no step)
+    base_sid: int = 0            # the state under the oldest undo step kept (old steps are dropped)
     meta_dirty: bool = false     # a change outside the undo history, such as line endings
     crlf: bool = false
     scroll_top: float = 0.0      # first visible line (fractional while scrolling smoothly)
@@ -86,7 +87,7 @@ struct Buffer {
 
     # Dirty compares history states, not counts: after saving, undoing and typing something
     # else, the buffer is at a new step and so dirty, even with as many edits as before.
-    fn state_id(self) { if len(self.undo_stack) > 0 { self.undo_stack[-1].sid } else { 0 } }
+    fn state_id(self) { if len(self.undo_stack) > 0 { self.undo_stack[-1].sid } else { self.base_sid } }
     fn dirty(self) { self.state_id() != self.saved_sid or self.meta_dirty }
     fn mark_saved(self) {
         self.saved_sid = self.state_id()
@@ -113,6 +114,7 @@ struct Buffer {
         self.redo_stack = []
         self.version += 1
         self.saved_sid = 0
+        self.base_sid = 0
         self.meta_dirty = false
     }
 
@@ -201,7 +203,11 @@ struct Buffer {
         } else {
             step.sid = self._new_sid()
             self.undo_stack.push(step)
-            if len(self.undo_stack) > 1000 { self.undo_stack = self.undo_stack[1..len(self.undo_stack)] }
+            if len(self.undo_stack) > 1000 {
+                # undoing everything kept now lands on the state after the dropped step
+                self.base_sid = self.undo_stack[0].sid
+                self.undo_stack = self.undo_stack[1..len(self.undo_stack)]
+            }
         }
         self.redo_stack = []
         self._last_kind = kind

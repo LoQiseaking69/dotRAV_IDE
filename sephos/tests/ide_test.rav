@@ -499,3 +499,49 @@ define_test!(a_file_line_and_column_are_read_from_the_right, {
     assert_eq!(b.cur[0], 1)
     os::remove_tree(d)
 })
+
+define_test!(dropping_old_undo_steps_keeps_the_file_marked_changed, {
+    let d = tmpdir()
+    write_file(f"{d}/main.rav", "x\n")
+    let t = start([f"{d}/main.rav"])
+    let b = t[0].ed.buf()
+    let i = 0
+    while i < 1005 { b.insert("a", kind: f"k{i}"); i += 1 }
+    while len(b.undo_stack) > 0 { b.undo() }
+    assert b.dirty()
+    t[0].ed.quit_confirmed = true
+    os::remove_tree(d)
+})
+
+define_test!(saving_a_closing_untitled_tab_saves_that_tab, {
+    let d = tmpdir()
+    write_file(f"{d}/main.rav", "x\n")
+    let t = start([f"{d}/main.rav"])
+    let ed = t[0].ed
+    ed.new_buffer()
+    let a = ed.buf()
+    a.insert("draft")
+    ed.close_tab(ed.index_by_obj(a))
+    # another tab is picked while the question is up
+    ed.active = 0
+    ed.overlay.items[0].run()
+    ed.overlay.field.set(f"{d}/draft.rav")
+    run(t, |r| r.key("Enter"))
+    assert_eq!(read_file(f"{d}/draft.rav"), "draft")
+    assert_eq!(ed.index_by_obj(a), -1)
+    assert_eq!(ed.buffers[0].path, f"{d}/main.rav")
+    os::remove_tree(d)
+})
+
+define_test!(ctrl_j_hides_the_terminal_and_gives_the_keys_back, {
+    let d = tmpdir()
+    write_file(f"{d}/main.rav", "print(1)\n")
+    let t = start([f"{d}/main.rav"])
+    let ide = t[0]
+    run(t, |r| r.key("`", ctrl: true))
+    assert_eq!(ide.focus, "terminal")
+    run(t, |r| r.key("j", ctrl: true))
+    assert_eq!(ide.focus, "editor")
+    ide.request_quit()
+    os::remove_tree(d)
+})

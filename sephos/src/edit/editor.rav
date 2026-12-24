@@ -104,6 +104,7 @@ struct Editor {
     panel_box: list = [0, 0, 0, 0]
     quit_confirmed: bool = false
     after_save_as: any = nil
+    save_as_target: any = nil        # the buffer Save as was opened for (nil: the active one)
     before_quit: any = nil           # the workbench's clean-up, run once the quit is certain        # what to finish once Save as has saved (close, quit, ...)
     run_src: str? = nil             # the file the running program came from
     _project_files: list = []
@@ -276,7 +277,7 @@ struct Editor {
         for i, b in enumerate(self.buffers) {
             if b.dirty() and b.path == nil {
                 self.active = i
-                self.save_as(|x| self.save_all_then(done))
+                self.save_as(|x| self.save_all_then(done), b)
                 return
             }
         }
@@ -284,9 +285,10 @@ struct Editor {
     }
 
     # then(b) runs after Save as has saved b
-    fn save_as(self, then = nil) {
+    fn save_as(self, then = nil, target = nil) {
         self.after_save_as = then
-        let b = self.buf()
+        self.save_as_target = target
+        let b = if target != nil { target } else { self.buf() }
         let start = if b.path != nil { pretty_path(b.path) } else { pretty_path(join_path(self.root, b.name)) }
         self.open_overlay("save_as", "Save as", start, [])
     }
@@ -299,7 +301,7 @@ struct Editor {
             self.confirm(f"{b.name} has unsaved changes", [
                 {"label": "Save", "detail": "Save, then close the tab", "run": || {
                     if b.path == nil {
-                        self.save_as(|x| self.close_tab(self.index_by_obj(x), true))
+                        self.save_as(|x| self.close_tab(self.index_by_obj(x), true), b)
                     } elif self.save(b) {
                         self.close_tab(self.index_by_obj(b), true)
                     }
@@ -316,7 +318,7 @@ struct Editor {
     }
 
     fn index_by_obj(self, b) {
-        for i, x in enumerate(self.buffers) { if x == b { return i } }
+        for i, x in enumerate(self.buffers) { if x.uid == b.uid { return i } }
         -1
     }
 
@@ -594,9 +596,10 @@ struct Editor {
                 }
                 if full.strip() == "" or full.ends_with("/") { self.say("Type a file name", "error"); return }
                 let p = abs_path(full)
-                let b = self.buf()
+                let b = if self.save_as_target != nil and self.index_by_obj(self.save_as_target) >= 0 { self.save_as_target } else { self.buf() }
+                self.save_as_target = nil
                 let other = self.index_of(p)
-                if other >= 0 and self.buffers[other] != b { self.say(f"{basename(p)} is open in another tab", "error"); return }
+                if other >= 0 and self.buffers[other].uid != b.uid { self.say(f"{basename(p)} is open in another tab", "error"); return }
                 self.close_overlay()
                 b.path = p
                 b.name = basename(p)

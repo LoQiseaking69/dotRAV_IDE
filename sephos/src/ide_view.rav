@@ -499,7 +499,12 @@ fn centre(ide) {
     # one is open, over whichever view was in front
     if ed.overlay != nil and ide.centre != "editor" {
         return Canvas(|b| draw_editor(ed, b), key: "text", style: Style(grow: 1),
-                      on_mouse: |e| ed.editor_mouse(e), on_scroll: |e| ed.editor_scroll(e))
+                      on_mouse: |e| {
+                          let was = ed.buf().uid
+                          ed.editor_mouse(e)
+                          # a click that opened another file shows that file's view
+                          if ed.overlay == nil and ed.buf().uid != was { ide.sync_centre() }
+                      }, on_scroll: |e| ed.editor_scroll(e))
     }
     if ide.centre == "welcome" { return welcome(ide) }
     if ide.centre == "vcd" and ide.vcd != nil {
@@ -1486,7 +1491,9 @@ fn draw_machines(ide, box) {
         ops.push(text_op(box.x + 16, box.y + 16, box.w - 32, box.h - 32, m.error, color: C.dim, size: 13))
         return ops
     }
-    let scroll = float(m.get("scroll", 0.0))
+    # a taller view (a bigger window, the dock closed) can show more: keep the offset in range
+    let scroll = clamp(float(m.get("scroll", 0.0)), 0.0, max(0.0, float(m.get("height", 0.0)) - box.h))
+    m["scroll"] = scroll
     ops.push({"op": "clip", "x": box.x, "y": box.y, "w": box.w, "h": box.h})
     let y0 = box.y + 24 - scroll
     for mc in m.list {
