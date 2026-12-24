@@ -8,7 +8,8 @@
   system included).
   Toes: each foot has a hinged toe pushed by two 20 mm air cylinders through one valve, fed by a
   compressor and 0.35 L tank in the chest. The sim drives each toe hinge with a torque motor limited to
-  12 N*m down and 10 N*m up (two cylinders at 6 bar on a 32 mm lever), with light damping for the air's give.
+  12 N*m down and 10 N*m up (two cylinders at 6 bar on a 32 mm lever), with light damping for the air's give
+  and a light 2 N*m/rad spring that holds an unpowered toe flat (0.5 N*m at 15 deg).
   Actuators: RobStride RS04 (hips, knees, shoulder pitch and roll), RS03 (hip yaw, waist, ankles), RS06
   (upper-arm yaw, elbows); torque-controlled motors in N*m. Each hand has five fingers on six tendon drives (Actuonix PQ12-R in the forearm); the sim drives each finger's knuckle and the thumb's swing and bend, with each finger's second link held straight, since the real second link follows the first through its tendon. The ankle is a two-rod parallel
   linkage on the real robot; here it is modelled as serial pitch then roll joints, with the linkage's
@@ -110,7 +111,7 @@
                   <geom name="l_toe_cyl_a_g" type="cylinder" fromto="-0.0194 -0.045 -0.019 0.075 -0.045 -0.019" size="0.012" rgba="0.604 0.631 0.671 1" class="vis"/>
                   <geom name="l_toe_cyl_b_g" type="cylinder" fromto="-0.0194 0.045 -0.019 0.075 0.045 -0.019" size="0.012" rgba="0.604 0.631 0.671 1" class="vis"/>
                   <body name="left_toe_link" pos="0.12 0 -0.051">
-                    <joint name="left_toe" axis="0 1 0" range="-40 15" armature="0.0005" damping="0.05"/>
+                    <joint name="left_toe" axis="0 1 0" range="-40 15" armature="0.0005" damping="0.05" stiffness="2"/>
                     <inertial pos="0.025055 -2.4081e-07 -0.0019186" mass="0.1952" fullinertia="0.00025837 6.063e-05 0.00027622 1.3169e-10 8.8823e-06 8.5682e-11"/>
                     <geom name="left_toe_sole" type="box" pos="0.029 0 -0.004" size="0.021 0.065 0.015" rgba="0.16 0.18 0.2 1" friction="1.2 0.02 0.002" condim="3"/>
                     <geom name="l_toe_shell_g" type="box" pos="0.029 0 0.006" size="0.021 0.065 0.005" rgba="0.827 0.839 0.863 1" class="vis"/>
@@ -171,7 +172,7 @@
                   <geom name="r_toe_cyl_a_g" type="cylinder" fromto="-0.0194 0.045 -0.019 0.075 0.045 -0.019" size="0.012" rgba="0.604 0.631 0.671 1" class="vis"/>
                   <geom name="r_toe_cyl_b_g" type="cylinder" fromto="-0.0194 -0.045 -0.019 0.075 -0.045 -0.019" size="0.012" rgba="0.604 0.631 0.671 1" class="vis"/>
                   <body name="right_toe_link" pos="0.12 0 -0.051">
-                    <joint name="right_toe" axis="0 1 0" range="-40 15" armature="0.0005" damping="0.05"/>
+                    <joint name="right_toe" axis="0 1 0" range="-40 15" armature="0.0005" damping="0.05" stiffness="2"/>
                     <inertial pos="0.025055 -2.8008e-07 -0.0019186" mass="0.1952" fullinertia="0.00025837 6.063e-05 0.00027622 8.4185e-12 8.8823e-06 1.2563e-10"/>
                     <geom name="right_toe_sole" type="box" pos="0.029 0 -0.004" size="0.021 0.065 0.015" rgba="0.16 0.18 0.2 1" friction="1.2 0.02 0.002" condim="3"/>
                     <geom name="r_toe_shell_g" type="box" pos="0.029 0 0.006" size="0.021 0.065 0.005" rgba="0.827 0.839 0.863 1" class="vis"/>
