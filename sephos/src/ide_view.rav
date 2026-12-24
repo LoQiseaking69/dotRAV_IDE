@@ -558,11 +558,11 @@ fn centre(ide) {
 # A dismissed dialog leaves the view as it was.
 fn ide_editor_mouse(ide, e) {
     let ed = ide.ed
-    let before = f"{ed.buf().uid}|{ed.buf().version}"
+    let before = f"{ed.buf().uid}|{ed.buf().version}|{ed.opened}"
     let had = ed.overlay != nil
     ed.editor_mouse(e)
     if ed.overlay != nil { return }
-    if f"{ed.buf().uid}|{ed.buf().version}" != before {
+    if f"{ed.buf().uid}|{ed.buf().version}|{ed.opened}" != before {
         if had and ide.centre != "vcd" { ide.centre = "editor" }
         ide.sync_centre()
     }

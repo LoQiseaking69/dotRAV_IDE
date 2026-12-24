@@ -104,6 +104,7 @@ struct Editor {
     panel_box: list = [0, 0, 0, 0]
     quit_confirmed: bool = false
     after_save_as: any = nil
+    opened: int = 0                  # counts open() calls, so a view can tell a file was picked
     save_as_target: any = nil        # the buffer Save as was opened for (nil: the active one)
     before_quit: any = nil           # the workbench's clean-up, run once the quit is certain        # what to finish once Save as has saved (close, quit, ...)
     run_src: str? = nil             # the file the running program came from
@@ -197,6 +198,7 @@ struct Editor {
     # Opens a file in a tab (or switches to it). A path that doesn't exist opens as a new file
     # that is created on save.
     fn open(self, path, line = nil, col = nil) {
+        self.opened += 1
         let p = abs_path(path)
         let i = self.index_of(p)
         if i >= 0 {

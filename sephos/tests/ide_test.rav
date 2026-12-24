@@ -4,6 +4,7 @@ from "../src/app" import make_ide
 from "../src/sim" import vane_exe
 from "../src/project" import load_project
 from "../src/builder" import parse_model_json
+from "../src/ide_view" import ide_editor_mouse
 
 fn tmpdir() {
     let d = f"/tmp/ravide-test-{proc::pid()}-{crypto::random_hex(4)}"
@@ -587,5 +588,28 @@ define_test!(a_vcd_comment_can_end_after_a_tab, {
     let ide = t[0]
     ide.sync_centre()
     assert_eq!(ide.vcd.data.changes["!"], [[0, "0"], [5, "1"]])
+    os::remove_tree(d)
+})
+
+define_test!(picking_the_open_file_in_the_open_dialog_leaves_the_diagrams_for_the_editor, {
+    let d = tmpdir()
+    write_file(f"{d}/main.rav", "print(1)\n")
+    let t = start([f"{d}/main.rav"])
+    let ide = t[0]
+    let ed = ide.ed
+    ide.show_machines()
+    assert_eq!(ide.centre, "machines")
+    ed.quick_open()
+    ed.overlay.field.set("main.rav")
+    ed.refresh_overlay()
+    t[1].render()
+    let g = ed.overlay.geom
+    let row = -1
+    for i, it in enumerate(ed.overlay.items) { if it.get("path", "") == f"{d}/main.rav" { row = i } }
+    assert row >= 0
+    let y = g.list_y + (row - g.first) * g.row_h + g.row_h / 2
+    ide_editor_mouse(ide, {"type": "mousedown", "x": g.x + 40, "y": y, "box": [0, 0, 1200, 700]})
+    assert ed.overlay == nil
+    assert_eq!(ide.centre, "editor")
     os::remove_tree(d)
 })
