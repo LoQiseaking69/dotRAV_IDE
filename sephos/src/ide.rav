@@ -278,7 +278,7 @@ struct Ide {
     }
 
     fn sim_help(self) {
-        let vane = if self.vane != "" { self.vane } else { vane_exe(self.ed.tulpa_exe()) }
+        let vane = if self.vane != "" { self.vane } else { vane_exe(self.ed.tulpa_exe(), self.src_dir) }
         self.ed.panel_title = "Tulpa-vane"
         let lines = [
             "Tulpa-vane is HermiTech's own physics and rendering engine, in place of MuJoCo.",
@@ -362,7 +362,7 @@ struct Ide {
         self.sim = nil
         let env = {"TULPA_TELEMETRY": "1"}
         if c.kind == "cosim" {
-            let vane = if self.vane != "" { self.vane } else { vane_exe(ed.tulpa_exe()) }
+            let vane = if self.vane != "" { self.vane } else { vane_exe(ed.tulpa_exe(), self.src_dir) }
             let model = c.get("model", nil)
             if vane == nil {
                 ed.panel_lines.push("[Tulpa-vane isn't installed: this runs the program on its own]")
@@ -393,6 +393,8 @@ struct Ide {
             ed.say(f"{kind_label(c.kind)}: {c.name} (Shift+F5 stops it)")
         } catch err {
             ed.run_proc = nil
+            sim_stop(self.sim)
+            self.sim = nil
             ed.panel_lines.push(f"couldn't start: {err}")
             ed.say(f"Couldn't start {c.name}: {err}", "error")
         }
@@ -750,6 +752,13 @@ struct Ide {
         let changed = self.ed.tick(now)
         if was and self.ed.run_proc == nil {
             self.after_run()
+            changed = true
+        }
+        # Stop (Shift+F5, the menus, the Run view or the console) clears the run before this
+        # tick sees it end: the engine goes with it
+        if self.sim != nil and self.ed.run_proc == nil {
+            sim_stop(self.sim)
+            self.sim = nil
             changed = true
         }
         if self.poll_repl() { changed = true }

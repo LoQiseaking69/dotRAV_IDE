@@ -4,14 +4,18 @@
 # MuJoCo. Tulpa AI never drives the engine from here: models come from the project.
 
 # The vane program: $VANE, then SephOS's /usr/bin/vane, then one beside this Tulpa, then
-# a Tulpa-vane checkout next to this repository; nil when none is there.
-fn vane_exe(tulpa) {
+# a Tulpa-vane checkout next to this repository (src_dir is this program's src/, so the
+# repository is two folders up and its neighbours three); nil when none is there.
+fn vane_exe(tulpa, src_dir = "") {
     let e = proc::env("VANE", "")
     if e != "" and os::is_file(e) { return e }
     let cands = ["/usr/bin/vane", "/usr/local/bin/vane"]
     if tulpa != nil and tulpa.contains("/") { cands.push(_sim_parent(tulpa) + "/vane") }
-    let here = proc::env("RAVIDE_HOME", "")
-    if here != "" { cands.push(_sim_parent(here) + "/Tulpa-vane/build/vane") }
+    if src_dir != nil and src_dir.starts_with("/") {
+        let up = _sim_parent(_sim_parent(_sim_parent(norm_path(src_dir))))
+        cands.push(up + "/Tulpa-vane/build/vane")
+        cands.push(up + "/tulpa-vane/build/vane")
+    }
     for c in cands { if os::is_file(c) { return c } }
     nil
 }

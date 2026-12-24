@@ -1,6 +1,8 @@
 # .RAV IDE driven through tulpa-ui's Recorder backend: the workbench around Tulpa Edit's editor.
 import "tulpa-ui" as ui
 from "../src/app" import make_ide
+from "../src/sim" import vane_exe
+from "../src/project" import load_project
 
 fn tmpdir() {
     let d = f"/tmp/ravide-test-{proc::pid()}-{crypto::random_hex(4)}"
@@ -181,5 +183,45 @@ define_test!(run_in_simulator_uses_tulpa_vane, {
     assert out.contains("[Tulpa-vane on 127.0.0.1:"), out
     assert out.contains("engine tulpa-vane nu 1 t 0.20"), out
     assert ide.sim == nil
+    os::remove_tree(d)
+})
+
+define_test!(stopping_a_simulator_run_stops_tulpa_vane, {
+    let vane = vane_for_test()
+    if vane == nil { print("skipped: no Tulpa-vane build (set VANE)"); return }
+    let d = tmpdir()
+    write_file(f"{d}/arm.xml", "<mujoco><worldbody><body name=\"a\" pos=\"0 0 1\"><joint name=\"h\" type=\"hinge\"/><geom type=\"sphere\" size=\"0.1\"/></body></worldbody></mujoco>")
+    # an absolute model path stays as given
+    write_file(f"{d}/main.rav", "let sim = cosim::connect()\nwhile true { sim.step([], 10) }\n")
+    write_file(f"{d}/ravide.json", json::encode({"model": f"{d}/arm.xml", "run_configurations": [
+        {"name": "Forever", "kind": "cosim", "file": "main.rav", "args": []}]}))
+    let t = start([d])
+    let ide = t[0]
+    ide.vane = vane
+    assert_eq!(ide.configs()[0].model, f"{d}/arm.xml")
+    ide.run_config(ide.configs()[0])
+    assert ide.sim != nil
+    let sp = ide.sim.proc
+    time::sleep(0.5)
+    ide.ed.stop_run()
+    ide.tick(millis())
+    assert ide.sim == nil
+    let n = 0
+    while sp.running() and n < 40 { time::sleep(0.05); n += 1 }
+    assert not sp.running()
+    os::remove_tree(d)
+})
+
+define_test!(finds_tulpa_vane_in_a_checkout_beside_this_repository, {
+    let d = tmpdir()
+    os::mkdir(f"{d}/dotRAV_IDE")
+    os::mkdir(f"{d}/dotRAV_IDE/sephos")
+    os::mkdir(f"{d}/dotRAV_IDE/sephos/src")
+    os::mkdir(f"{d}/Tulpa-vane")
+    os::mkdir(f"{d}/Tulpa-vane/build")
+    write_file(f"{d}/Tulpa-vane/build/vane", "")
+    if proc::env("VANE", "") == "" and not os::is_file("/usr/bin/vane") and not os::is_file("/usr/local/bin/vane") {
+        assert_eq!(vane_exe(nil, f"{d}/dotRAV_IDE/sephos/src"), f"{d}/Tulpa-vane/build/vane")
+    }
     os::remove_tree(d)
 })
