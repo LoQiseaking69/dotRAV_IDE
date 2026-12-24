@@ -37,7 +37,18 @@ then in a Tulpa-vane checkout next to this repository.
 during a simulator run (it opens by itself), or a still of the project's model, or of the open
 model `.xml`, otherwise. Drag to orbit, use the wheel to zoom, and Reset view to go back.
 
-Still to come on SephOS: the Model Builder (where Tulpa AI designs models), the
+**Model Builder** (Simulator > Model Builder, `Ctrl+Alt+M`) puts a robot or scene together part by
+part: the world, bodies (shape, size, colour, mass, which body each sits on), joints, actuators,
+sensors and cameras, with a live 3D preview from Tulpa-vane beside the form and the model file on
+the XML page. **Save model** writes `NAME.xml` and its parts as `NAME.builder.json`, so opening the
+model and the builder again brings the parts back; **Simulate** saves it and shows it in the 3D
+View. Its **Tulpa AI** page is the one place Tulpa AI designs models: describe the robot, and the
+design arrives as parts here for you to check, change and save (Undo design puts the old parts
+back). Tulpa-vane itself never calls Tulpa AI.
+
+![The Model Builder on SephOS](../docs/screenshots/sephos-model-builder.png)
+
+Still to come on SephOS: the
 language server, packages, telemetry and network views, and Tulpa AI agent modes.
 
 ## Keys

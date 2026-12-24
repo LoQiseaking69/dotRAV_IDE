@@ -1,0 +1,365 @@
+# The Model Builder: a robot or scene put together part by part (world, bodies, joints, actuators,
+# sensors, cameras) and written out as a MuJoCo model file, which Tulpa-vane simulates and draws.
+# It is also the one place in the workbench where Tulpa AI designs models: "Design with Tulpa AI"
+# asks for a model as JSON in this builder's own shape, which replaces the parts here for you to
+# check, change and save. Nothing reaches the engine until you save or preview it.
+
+from "edit/field" import Field
+
+const PAGES = ["World", "Bodies", "Joints", "Actuators", "Sensors", "Cameras", "Tulpa AI", "XML"]
+
+# the fields each kind of part has, in order: [key, label, default]
+const PART_FIELDS = {
+    "Bodies": [["name", "Name", "body"], ["parent", "Parent body (empty: world)", ""], ["pos", "Position x y z", "0 0 0.5"],
+               ["euler", "Rotation (degrees x y z)", ""], ["geom_type", "Shape: box, sphere, capsule, cylinder, ellipsoid", "box"],
+               ["geom_size", "Size", "0.05 0.05 0.05"], ["fromto", "Capsule or cylinder from-to (6 numbers)", ""],
+               ["geom_rgba", "Colour r g b a", "0.4 0.6 0.9 1"], ["mass", "Mass kg (empty: from the shape)", ""]],
+    "Joints": [["name", "Name", "joint"], ["body", "Body it moves", ""], ["type", "Type: hinge, slide, ball, free", "hinge"],
+               ["axis", "Axis x y z", "0 0 1"], ["range", "Range (degrees, or m for slide)", ""], ["damping", "Damping", ""]],
+    "Actuators": [["name", "Name", "motor"], ["joint", "Joint", ""], ["type", "Type: motor, position, velocity", "motor"],
+                  ["gear", "Gear", "1"], ["ctrlrange", "Control range", "-1 1"], ["kp", "kp (position)", ""], ["kv", "kv (velocity)", ""]],
+    "Sensors": [["name", "Name", "sensor"], ["type", "Type: jointpos, jointvel, actuatorfrc, framepos, framequat, framelinvel, gyro, accelerometer, touch", "jointpos"],
+                ["target", "Joint, actuator, body or site", ""]],
+    "Cameras": [["name", "Name", "camera"], ["pos", "Position x y z", "1.5 -1.5 1"], ["xyaxes", "x and y axes (6 numbers)", "0.7 0.7 0 -0.3 0.3 0.9"]],
+}
+
+const WORLD_FIELDS = [["name", "Model name", "my_robot"], ["timestep", "Time step (s)", "0.002"], ["gravity", "Gravity x y z", "0 0 -9.81"],
+                      ["ground", "Ground plane (yes or no)", "yes"], ["ground_rgba", "Ground colour", "0.25 0.27 0.3 1"]]
+
+fn _xa(s) { str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;") }
+
+fn _attr(k, v) { if v == nil or str(v).strip() == "" { "" } else { f" {k}=\"{_xa(str(v).strip())}\"" } }
+
+struct Builder {
+    world: dict = {}
+    parts: dict = {}                 # page -> [ {key: value} ]
+    page: str = "World"
+    sel: int = -1                    # the selected part on the page
+    fields: list = []                # the Fields shown for the world or the selected part
+    field_keys: list = []
+    focus: int = 0                   # which field takes keys
+    path: any = nil                  # the model file it was saved to
+    ai_input: Field = Field(placeholder: "Describe a robot or scene, e.g. a two-link arm on a table with a motor at each joint")
+    ai_proc: any = nil
+    ai_out: str = ""
+    ai_text: str = ""
+    ai_status: str = ""
+    undo: any = nil                  # the parts before Tulpa AI replaced them
+    changed: bool = true             # the preview needs drawing again
+    note: str = ""
+    scroll: float = 0.0              # the form's scroll offset
+
+    fn init(self) {
+        self.world = {}
+        for f in WORLD_FIELDS { self.world[f[0]] = f[2] }
+        self.parts = {}
+        for k in PART_FIELDS.keys() { self.parts[k] = [] }
+        self.show("World")
+        self
+    }
+
+    fn items(self) { self.parts.get(self.page, []) }
+
+    # put the fields of the world, or of the selected part, in the form
+    fn show(self, page, sel = -1) {
+        if page != self.page { self.scroll = 0.0 }
+        self.page = page
+        self.sel = sel
+        self.fields = []
+        self.field_keys = []
+        self.focus = 0
+        let spec = if page == "World" { WORLD_FIELDS } else { PART_FIELDS.get(page, []) }
+        let src = if page == "World" { self.world } else { if sel >= 0 and sel < len(self.items()) { self.items()[sel] } else { nil } }
+        if src == nil { return }
+        for f in spec {
+            let fld = Field(placeholder: f[1])
+            fld.set(str(src.get(f[0], f[2])))
+            self.fields.push(fld)
+            self.field_keys.push(f[0])
+        }
+    }
+
+    fn labels(self) {
+        let spec = if self.page == "World" { WORLD_FIELDS } else { PART_FIELDS.get(self.page, []) }
+        spec.map(|f| f[1])
+    }
+
+    # copy the form back into the world or the part
+    fn apply(self) {
+        let dst = if self.page == "World" { self.world } else { if self.sel >= 0 and self.sel < len(self.items()) { self.items()[self.sel] } else { nil } }
+        if dst == nil { return }
+        for i in 0..len(self.fields) { dst[self.field_keys[i]] = self.fields[i].text.strip() }
+        self.changed = true
+    }
+
+    fn add(self) {
+        let spec = PART_FIELDS.get(self.page, nil)
+        if spec == nil { return }
+        self.apply()
+        let p = {}
+        for f in spec { p[f[0]] = f[2] }
+        p["name"] = self._fresh_name(spec[0][2])
+        # sensible links to what is already there
+        if self.page == "Joints" and len(self.parts.Bodies) > 0 { p["body"] = self.parts.Bodies[len(self.parts.Bodies) - 1].name }
+        if self.page == "Actuators" and len(self.parts.Joints) > 0 { p["joint"] = self.parts.Joints[len(self.parts.Joints) - 1].name }
+        if self.page == "Sensors" and len(self.parts.Joints) > 0 { p["target"] = self.parts.Joints[len(self.parts.Joints) - 1].name }
+        self.parts[self.page].push(p)
+        self.show(self.page, len(self.parts[self.page]) - 1)
+        self.changed = true
+    }
+
+    fn _fresh_name(self, base) {
+        let used = []
+        for k in self.parts.keys() { for p in self.parts[k] { used.push(p.get("name", "")) } }
+        let i = 1
+        while (base + str(i)) in used { i += 1 }
+        base + str(i)
+    }
+
+    fn remove(self) {
+        if self.page == "World" or self.sel < 0 or self.sel >= len(self.items()) { return }
+        let keep = []
+        let items = self.parts[self.page]
+        for i in 0..len(items) { if i != self.sel { keep.push(items[i]) } }
+        self.parts[self.page] = keep
+        self.show(self.page, min(self.sel, len(self.parts[self.page]) - 1))
+        self.changed = true
+    }
+
+    fn select(self, i) {
+        self.apply()
+        self.show(self.page, i)
+    }
+
+    fn go(self, page) {
+        self.apply()
+        self.show(page, if page != "World" and len(self.parts.get(page, [])) > 0 { 0 } else { -1 })
+    }
+
+    # ---- the model file ----
+    fn to_xml(self) {
+        let w = self.world
+        let out = [f"<mujoco model=\"{_xa(w.get('name', 'my_robot'))}\">",
+                   f"  <option{_attr('timestep', w.get('timestep'))}{_attr('gravity', w.get('gravity'))}/>",
+                   "  <visual><headlight ambient=\"0.4 0.4 0.4\"/></visual>",
+                   "  <asset>",
+                   "    <texture name=\"grid\" type=\"2d\" builtin=\"checker\" rgb1=\"0.25 0.25 0.28\" rgb2=\"0.2 0.2 0.22\" width=\"256\" height=\"256\"/>",
+                   "    <material name=\"grid_mat\" texture=\"grid\" texrepeat=\"8 8\" reflectance=\"0.1\"/>",
+                   "  </asset>",
+                   "  <worldbody>",
+                   "    <light directional=\"true\" diffuse=\"0.8 0.8 0.8\" pos=\"0 0 4\" dir=\"-0.3 -0.2 -1\"/>"]
+        if str(w.get("ground", "yes")).lower() in ["yes", "true", "1", "on"] {
+            out.push(f"    <geom name=\"ground\" type=\"plane\" size=\"5 5 0.1\"{_attr('rgba', w.get('ground_rgba'))} material=\"grid_mat\"/>")
+        }
+        for c in self.parts.Cameras {
+            out.push(f"    <camera{_attr('name', c.get('name'))}{_attr('pos', c.get('pos'))}{_attr('xyaxes', c.get('xyaxes'))}/>")
+        }
+        # bodies nest under their parents; a body whose parent isn't there goes in the world
+        let names = self.parts.Bodies.map(|b| b.get("name", ""))
+        for b in self.parts.Bodies {
+            let par = b.get("parent", "")
+            if par == "" or not (par in names) or par == b.get("name") { self._body_xml(b, out, "    ", 0) }
+        }
+        out.push("  </worldbody>")
+        if len(self.parts.Actuators) > 0 {
+            out.push("  <actuator>")
+            for a in self.parts.Actuators {
+                let t = str(a.get("type", "motor")).strip()
+                let tag = if t in ["motor", "position", "velocity"] { t } else { "motor" }
+                let extra = if tag == "position" { _attr("kp", a.get("kp")) } else { if tag == "velocity" { _attr("kv", a.get("kv")) } else { "" } }
+                out.push(f"    <{tag}{_attr('name', a.get('name'))}{_attr('joint', a.get('joint'))}{_attr('gear', a.get('gear'))}{_attr('ctrlrange', a.get('ctrlrange'))}{extra}/>")
+            }
+            out.push("  </actuator>")
+        }
+        if len(self.parts.Sensors) > 0 {
+            out.push("  <sensor>")
+            for s in self.parts.Sensors {
+                let t = str(s.get("type", "jointpos")).strip()
+                let tg = s.get("target", "")
+                let target = if t in ["jointpos", "jointvel"] { _attr("joint", tg) } else { if t == "actuatorfrc" { _attr("actuator", tg) } else { if t in ["framepos", "framequat", "framelinvel"] { " objtype=\"body\"" + _attr("objname", tg) } else { _attr("site", tg) } } }
+                out.push(f"    <{t}{_attr('name', s.get('name'))}{target}/>")
+            }
+            out.push("  </sensor>")
+        }
+        out.push("</mujoco>")
+        "\n".join(out) + "\n"
+    }
+
+    fn _body_xml(self, b, out, ind, depth) {
+        if depth > 32 { return }
+        out.push(f"{ind}<body{_attr('name', b.get('name'))}{_attr('pos', b.get('pos'))}{_attr('euler', b.get('euler'))}>")
+        for j in self.parts.Joints {
+            if j.get("body") == b.get("name") {
+                let t = str(j.get("type", "hinge")).strip()
+                if t == "free" { out.push(f"{ind}  <freejoint{_attr('name', j.get('name'))}/>") }
+                else {
+                    let lim = if str(j.get("range", "")).strip() != "" { " limited=\"true\"" } else { "" }
+                    out.push(f"{ind}  <joint{_attr('name', j.get('name'))}{_attr('type', t)}{_attr('axis', if t == 'ball' { '' } else { j.get('axis') })}{_attr('range', j.get('range'))}{lim}{_attr('damping', j.get('damping'))}/>")
+                }
+            }
+        }
+        let gt = str(b.get("geom_type", "box")).strip()
+        let ft = str(b.get("fromto", "")).strip()
+        let mass = str(b.get("mass", "")).strip()
+        let geom = f"{ind}  <geom{_attr('name', str(b.get('name', 'body')) + '_geom')}{_attr('type', gt)}"
+        if ft != "" and gt in ["capsule", "cylinder", "box", "ellipsoid"] {
+            let sz = str(b.get("geom_size", "")).strip().split(" ")
+            geom = geom + _attr("fromto", ft) + _attr("size", if len(sz) > 0 { sz[0] } else { "0.05" })
+        } else {
+            geom = geom + _attr("size", b.get("geom_size"))
+        }
+        geom = geom + _attr("rgba", b.get("geom_rgba")) + _attr("mass", mass) + "/>"
+        out.push(geom)
+        for c in self.parts.Bodies {
+            if c.get("parent", "") == b.get("name") and c.get("name") != b.get("name") { self._body_xml(c, out, ind + "  ", depth + 1) }
+        }
+        out.push(f"{ind}</body>")
+    }
+
+    # problems a model would have: names used twice, links to parts that aren't there
+    fn problems(self) {
+        let out = []
+        let seen = {}
+        for k in self.parts.keys() {
+            for p in self.parts[k] {
+                let n = p.get("name", "")
+                if n == "" { out.push(f"a part in {k} has no name") }
+                elif seen.get(n) != nil { out.push(f"the name {n} is used twice") }
+                seen[n] = true
+            }
+        }
+        let bodies = self.parts.Bodies.map(|b| b.name)
+        let joints = self.parts.Joints.map(|j| j.name)
+        for j in self.parts.Joints { if not (j.get("body") in bodies) { out.push(f"joint {j.name} moves body {j.get('body')}, which isn't there") } }
+        for a in self.parts.Actuators { if not (a.get("joint") in joints) { out.push(f"actuator {a.name} drives joint {a.get('joint')}, which isn't there") } }
+        if len(bodies) == 0 { out.push("add a body to have something to simulate") }
+        out
+    }
+
+    # ---- keep the parts beside the model, so they open again in the builder ----
+    fn spec(self) { {"world": self.world, "parts": self.parts, "builder": 1} }
+
+    fn load_spec(self, j) {
+        if type(j) != "dict" { return false }
+        let w = j.get("world")
+        let ps = j.get("parts")
+        if type(w) != "dict" or type(ps) != "dict" { return false }
+        self.init()
+        for f in WORLD_FIELDS { if w.get(f[0]) != nil { self.world[f[0]] = str(w.get(f[0])) } }
+        for k in PART_FIELDS.keys() {
+            let list = ps.get(k) or []
+            if type(list) != "list" { continue }
+            for p in list {
+                if type(p) != "dict" { continue }
+                let q = {}
+                for f in PART_FIELDS[k] { q[f[0]] = str(if p.get(f[0]) != nil { p.get(f[0]) } else { f[2] }) }
+                self.parts[k].push(q)
+            }
+        }
+        self.show("World")
+        self.changed = true
+        true
+    }
+
+    fn save(self, path) {
+        self.apply()
+        write_file(path, self.to_xml())
+        let sp = if path.ends_with(".xml") { path[0..len(path) - 4] + ".builder.json" } else { path + ".builder.json" }
+        write_file(sp, json::encode(self.spec()))
+        self.path = path
+    }
+
+    # ---- Tulpa AI designs a model ----
+    fn ai_busy(self) { self.ai_proc != nil }
+
+    fn ai_design(self, ai, tulpa, worker) {
+        let want = self.ai_input.text.strip()
+        if want == "" or self.ai_busy() { return }
+        if ai.key == "" { self.ai_status = "Add your Tulpa AI key first (the gear in the Tulpa AI panel)."; return }
+        self.apply()
+        let shape = json::encode({"world": {"name": "my_robot", "timestep": "0.002", "gravity": "0 0 -9.81", "ground": "yes"},
+            "parts": {"Bodies": [{"name": "base", "parent": "", "pos": "0 0 0.1", "euler": "", "geom_type": "box", "geom_size": "0.1 0.1 0.05", "fromto": "", "geom_rgba": "0.5 0.5 0.55 1", "mass": ""}],
+                      "Joints": [{"name": "j1", "body": "base", "type": "hinge", "axis": "0 0 1", "range": "-90 90", "damping": "0.1"}],
+                      "Actuators": [{"name": "m1", "joint": "j1", "type": "motor", "gear": "1", "ctrlrange": "-1 1", "kp": "", "kv": ""}],
+                      "Sensors": [{"name": "q1", "type": "jointpos", "target": "j1"}],
+                      "Cameras": []}})
+        let sys = "You design robot and scene models for HermiTech's Tulpa-vane physics engine (MuJoCo's MJCF conventions: z is up, " +
+                  "lengths in metres, angles in degrees, a child body's pos is relative to its parent). Answer with ONE JSON object " +
+                  "and nothing else, in exactly this shape (all values are strings; parent empty means the world; geom_size is half-sizes " +
+                  "for a box, the radius for a sphere, radius and half-length for capsule and cylinder; fromto is optional): " + shape
+        let cur = if len(self.parts.Bodies) > 0 { "\n\nThe current model, to change rather than start over if the request is a change:\n" + json::encode(self.spec()) } else { "" }
+        self.ai_out = ""
+        self.ai_text = ""
+        self.ai_status = "Tulpa AI is designing…"
+        try {
+            self.ai_proc = proc::start(tulpa, [worker], {"interactive": true})
+            self.ai_proc.write(json::encode({"endpoint": ai.endpoint, "key": ai.key, "path": "/v1/chat/completions",
+                "body": {"messages": [{"role": "system", "content": sys}, {"role": "user", "content": want + cur}],
+                         "model": ai.model, "stream": true, "max_tokens": 4096, "temperature": 0.2, "tools": false, "reasoning": false}}) + "\n")
+        } catch err {
+            self.ai_proc = nil
+            self.ai_status = f"Couldn't start the Tulpa AI request: {err}"
+        }
+    }
+
+    fn ai_stop(self) {
+        if self.ai_proc != nil { try { self.ai_proc.terminate() } catch e { } }
+        self.ai_proc = nil
+        self.ai_status = "Stopped"
+    }
+
+    # true when something changed
+    fn ai_poll(self) {
+        if self.ai_proc == nil { return false }
+        try { let o = self.ai_proc.read(); if o != nil { self.ai_out = self.ai_out + o } } catch e { }
+        if not self.ai_out.contains("[END]") and self.ai_proc.poll() == nil { return false }
+        try { let o = self.ai_proc.read(); if o != nil { self.ai_out = self.ai_out + o } } catch e { }
+        self.ai_proc = nil
+        let err = ""
+        for line in self.ai_out.split("\n") {
+            let s = line.strip()
+            if s == "" or s == "[END]" { continue }
+            let ev = nil
+            try { ev = json::decode(s) } catch e { continue }
+            let t = ev.get("type")
+            if t == "delta" { self.ai_text = self.ai_text + str(ev.get("content") or "") }
+            elif t == "error" { err = str(ev.get("message") or "error") }
+        }
+        if err != "" { self.ai_status = f"Tulpa AI: {err}"; return true }
+        let j = parse_model_json(self.ai_text)
+        if j == nil { self.ai_status = "Tulpa AI's answer wasn't a model in the builder's shape. Try describing it again."; return true }
+        self.undo = self.spec()
+        self.undo = json::decode(json::encode(self.undo))
+        if not self.load_spec(j) { self.ai_status = "Tulpa AI's answer wasn't a model in the builder's shape."; return true }
+        let n = len(self.parts.Bodies)
+        let p = self.problems()
+        self.ai_status = f"Tulpa AI designed {n} bodies, {len(self.parts.Joints)} joints and {len(self.parts.Actuators)} actuators. Check them, then save." +
+                         (if len(p) > 0 { f"  {len(p)} problem(s): {p[0]}" } else { "" })
+        self.page = "Bodies"
+        self.show("Bodies", if n > 0 { 0 } else { -1 })
+        true
+    }
+
+    fn undo_ai(self) {
+        if self.undo == nil { return }
+        let u = self.undo
+        self.undo = nil
+        self.load_spec(u)
+        self.ai_status = "Back to the model before Tulpa AI's design."
+    }
+}
+
+# the first {...} object in an answer (it may come in a ```json fence), decoded, or nil
+fn parse_model_json(text) {
+    let s = text
+    let a = s.find("{")
+    let b = len(s) - 1
+    while b >= 0 and s[b] != "}" { b -= 1 }
+    if a < 0 or b <= a { return nil }
+    let j = nil
+    try { j = json::decode(s[a..b + 1]) } catch e { return nil }
+    if type(j) != "dict" or j.get("parts") == nil { return nil }
+    j
+}
+
+fn new_builder() { Builder().init() }

@@ -22,6 +22,7 @@ struct View3d {
     note: str = ""                   # the last error, shown over the view
     w: int = V3_W
     h: int = V3_H
+    key: str = "vane-view"           # the image's name in the UI
 
     fn cam_text(self) { f"{self.az} {self.el} {self.zoom}\n" }
 
@@ -64,7 +65,7 @@ struct View3d {
         let data = ""
         try { data = read_file(path).strip() } catch e { return false }
         if len(data) != (w * h * 4 + 2) / 3 * 4 { return false }
-        try { app.backend.put_image("vane-view", w, h, data) } catch e { }
+        try { app.backend.put_image(self.key, w, h, data) } catch e { }
         self.w = w
         self.h = h
         self.have = true
@@ -102,7 +103,7 @@ struct View3d {
         }
         if self.dirty and self.model != nil and vane != nil {
             self.dirty = false
-            if self.still == "" { self.still = f"/tmp/ravide-view-{proc::pid()}.b64" }
+            if self.still == "" { self.still = f"/tmp/ravide-{self.key}-{proc::pid()}.b64" }
             try {
                 self.proc = proc::start(vane, ["render", self.model, "--out", self.still,
                     "--width", str(V3_W), "--height", str(V3_H), "--aa", "1",

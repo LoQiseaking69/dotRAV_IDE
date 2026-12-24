@@ -15,6 +15,7 @@ from "vcd" import parse_vcd
 from "machines" import parse_graph
 from "sim" import vane_exe, sim_start, sim_stop
 from "view3d" import View3d
+from "builder" import new_builder
 
 const IDE_VERSION = "0.1.0"
 const SIDES = ["explorer", "search", "run", "machines"]
@@ -75,6 +76,9 @@ struct Ide {
     sim: any = nil                   # the running Tulpa-vane: {proc, addr, backend}
     vane: str = ""                   # the vane program, when set (otherwise found by vane_exe)
     view3d: any = nil                # the 3D view (view3d.rav), once opened
+    builder: any = nil               # the Model Builder (builder.rav), once opened
+    builder_view3d: View3d = View3d(key: "vane-builder")
+    _builder_changed_at: int = 0
 
     fn attach(self, ed, home = "", src_dir = "") {
         self.ed = ed
@@ -289,6 +293,102 @@ struct Ide {
             self.view3d.frames = ""
             self.view3d.dirty = false
         }
+    }
+
+    # ---- Model Builder ----
+    # Simulator > Model Builder: the open model's parts when it was saved from the builder
+    # (MODEL.builder.json beside it), the builder already open, or a new model
+    fn show_builder(self, page = nil) {
+        if self.builder == nil {
+            self.builder = new_builder()
+            let p = self.ed.buf().path
+            if p != nil and p.ends_with(".xml") {
+                let sp = p[0..len(p) - 4] + ".builder.json"
+                if os::is_file(sp) {
+                    try { if self.builder.load_spec(json::decode(read_file(sp))) { self.builder.path = p } } catch e { }
+                }
+            }
+        }
+        if page != nil { self.builder.go(page) }
+        self.centre = "builder"
+        self.focus = "builder"
+        self._builder_changed_at = 0
+    }
+
+    # the preview follows the parts, a moment after the last change
+    fn builder_tick(self, now) {
+        let b = self.builder
+        let changed = b.ai_poll()
+        if b.changed {
+            if self._builder_changed_at == 0 { self._builder_changed_at = now }
+            if now - self._builder_changed_at > 350 {
+                b.changed = false
+                self._builder_changed_at = 0
+                let v = self.builder_view3d
+                if len(b.parts.Bodies) == 0 {
+                    v.have = false
+                    v.note = ""
+                } else {
+                    let tmpx = f"/tmp/ravide-builder-{proc::pid()}.xml"
+                    try { write_file(tmpx, b.to_xml()); v.model = tmpx; v.dirty = true } catch e { }
+                }
+                changed = true
+            }
+        }
+        if self.builder_view3d.poll(self.app, self.vane_path()) { changed = true }
+        changed
+    }
+
+    fn builder_save(self) {
+        let b = self.builder
+        b.apply()
+        let name = str(b.world.get("name", "model")).strip().replace(" ", "_").replace("/", "_")
+        let path = if b.path != nil { b.path } else { join_path(self.ed.root, (if name == "" { "model" } else { name }) + ".xml") }
+        try {
+            b.save(path)
+            b.note = f"Saved {basename(path)}"
+            self.ed.say(f"Saved the model to {pretty_path(path)} (its parts in {basename(path)[0..len(basename(path)) - 4]}.builder.json)")
+            self.ed._dir_cache = {}
+        } catch err {
+            b.note = ""
+            self.ed.say(f"Couldn't save the model: {err}", "error")
+        }
+    }
+
+    # save, then show it in the 3D view
+    fn builder_simulate(self) {
+        self.builder_save()
+        let b = self.builder
+        if b.path == nil { return }
+        if self.view3d == nil { self.view3d = View3d() }
+        self.view3d.model = b.path
+        self.view3d.dirty = true
+        self.view3d.frames = ""
+        self.centre = "view3d"
+    }
+
+    fn builder_design(self) {
+        self.builder.ai_design(self.ai, self.ed.tulpa_exe(), self.ai_worker())
+    }
+
+    fn builder_key(self, e) {
+        let b = self.builder
+        let ed = self.ed
+        if e.key == "Escape" { self.focus = "editor"; return }
+        if b.page == "Tulpa AI" {
+            if e.key == "Enter" { self.builder_design(); return }
+            b.ai_input.key(e, ed.clip())
+            return
+        }
+        if len(b.fields) == 0 { return }
+        if e.key == "Tab" {
+            b.apply()
+            b.focus = (b.focus + (if e.shift { len(b.fields) - 1 } else { 1 })) % len(b.fields)
+            return
+        }
+        if e.key == "Enter" { b.apply(); return }
+        b.fields[clamp(b.focus, 0, len(b.fields) - 1)].key(e, ed.clip())
+        b.apply()
     }
 
     # Simulator > 3D View: the running simulation, or a still of the project's (or this file's) model
@@ -694,6 +794,10 @@ struct Ide {
             self.ai.input.key(e, ed.clip())
             return
         }
+        if self.focus == "builder" and self.builder != nil and self.centre == "builder" and ed.focus != "overlay" {
+            self.builder_key(e)
+            return
+        }
         if self.focus == "search" or self.focus == "glob" {
             let f = if self.focus == "search" { self.search_q } else { self.search_glob }
             if e.key == "Enter" { self.do_search(); return }
@@ -797,6 +901,7 @@ struct Ide {
             changed = true
         }
         if self.view3d != nil and self.view3d.poll(self.app, self.vane_path()) { changed = true }
+        if self.builder != nil and self.builder_tick(now) { changed = true }
         if self.poll_repl() { changed = true }
         if self.ai.poll() { changed = true }
         if self._ver_proc != nil {
@@ -823,7 +928,7 @@ struct Ide {
 # commands the workbench answers itself before the editor sees the key
 fn _workbench_cmd(id) {
     id in ["new_tulpa", "open_docs", "find_in_files", "goto_symbol", "palette", "dock_proofs", "ai_toggle", "ai_toggle2",
-           "ai_ask_sel", "native", "firmware", "fwvm", "verify"]
+           "ai_ask_sel", "native", "firmware", "fwvm", "verify", "builder", "view3d"]
 }
 
 # the command list for the palette: every runnable command, with its key
