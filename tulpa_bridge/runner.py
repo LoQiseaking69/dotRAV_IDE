@@ -1,6 +1,6 @@
 """Run a Tulpa program against a MuJoCo model (headless CLI, also used by the IDE).
 
-    python -m tulpa_bridge run workspace/morty/main.rav --model models/morty.xml
+    python -m tulpa_bridge run workspace/kestrel/main.rav --model models/kestrel.xml
     python -m tulpa_bridge run prog.rav --model m.xml --realtime 1 --timeout 120
     python -m tulpa_bridge exec prog.rav            # plain run, no simulator
     python -m tulpa_bridge serve --model m.xml --host 0.0.0.0 --port 7000 \

@@ -89,7 +89,7 @@ en.TaskDesktop=Create a &desktop shortcut
 en.TaskPath=Add the &tulpa command to PATH
 en.TaskAssoc=Open &.rav / .tulpa Tulpa files with .RAV IDE
 en.GroupIntegration=System integration:
-en.LaunchMorty=Open the Morty sample project
+en.LaunchKestrel=Open the Kestrel sample project
 en.Uninstalling=Removing tulpa from PATH...
 
 [Types]
@@ -135,7 +135,7 @@ Root: HKA; Subkey: "Software\HermiTech\RAV IDE"; ValueType: string; ValueName: "
 [Run]
 Filename: "{cmd}"; Parameters: "/c code --install-extension ""{app}\_internal\toolchain\share\tulpa-lang.vsix"" --force"; Description: "{cm:CompVSCode}"; Flags: postinstall runhidden waituntilterminated skipifsilent; Check: HasVSCode and HasVsix
 Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
-Filename: "{app}\{#AppExe}"; Parameters: "morty"; Description: "{cm:LaunchMorty}"; Flags: nowait postinstall skipifsilent unchecked
+Filename: "{app}\{#AppExe}"; Parameters: "kestrel"; Description: "{cm:LaunchKestrel}"; Flags: nowait postinstall skipifsilent unchecked
 
 [InstallDelete]
 ; upgrading a HermiSim install: drop the old executables, icon and shortcuts

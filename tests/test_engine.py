@@ -10,7 +10,7 @@ from physics_engine.exceptions import ModelLoadError  # noqa: E402
 ROOT = Path(__file__).resolve().parents[1]
 
 
-@pytest.mark.parametrize("model", ["starter_model.xml", "morty.xml"])
+@pytest.mark.parametrize("model", ["starter_model.xml", "kestrel.xml", "morty.xml"])
 def test_models_load_and_step(model):
     e = PhysicsEngine()
     e.load_model_from_path(str(ROOT / "models" / model))
@@ -19,6 +19,16 @@ def test_models_load_and_step(model):
         e.step()
     assert e.simulation_time > t0
     assert e.model.nu > 0
+
+
+def test_kestrel_shape():
+    e = PhysicsEngine()
+    e.load_model_from_path(str(ROOT / "models" / "kestrel.xml"))
+    assert e.model.nu == 33          # 12 leg, waist, 8 arm and 12 finger actuators
+    names = [e.model.actuator(i).name for i in range(e.model.nu)]
+    for side in ("left", "right"):
+        for f in ("index", "middle", "ring", "little", "thumb", "thumb_swing"):
+            assert f"{side}_{f}_motor" in names
 
 
 def test_morty_shape():

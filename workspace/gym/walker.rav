@@ -1,0 +1,49 @@
+# BipedalWalker in Tulpa, walked by Gym's own hand-written controller (or a trained policy).
+#
+#     python -m tulpa_bridge run workspace/gym/walker.rav -- [v2|v3] [hardcore] [episodes] [policy PATH]
+#   v2 / v3     lidar reports the furthest (v2) or closest (v3) hit; default v3
+#   hardcore    stumps, stairs and pits; 2000-step episodes
+#   policy      walk with a policy saved by train_walker.rav instead of the hand-written one
+#
+# Gym counts BipedalWalker as solved at a mean return of 300 over 100 episodes (hardcore too).
+
+import "std/rl"
+import "lib/bipedal_walker"
+
+let version = if "v2" in ARGS { 2 } else { 3 }
+let hardcore = "hardcore" in ARGS
+let episodes = 3
+for a in ARGS { if a.is_digit() { episodes = int(a) } }
+let policy = nil
+for i, a in enumerate(ARGS) { if a == "policy" and i + 1 < len(ARGS) { policy = rl.load_policy(ARGS[i + 1]) } }
+let name = f"BipedalWalker{if hardcore { 'Hardcore' } else { '' }}-v{version}"
+print(f"{name}: {if policy != nil { 'trained policy' } else { 'hand-written controller' }}, {episodes} episodes")
+
+let returns = []
+for ep in 0..episodes {
+    nn::seed(ep + 1)
+    let env = bipedal_walker.Walker(version: version, hardcore: hardcore)
+    let o = env.reset()
+    let h = bipedal_walker.Heuristic()
+    let ret = 0.0
+    let steps = 0
+    while true {
+        let a = if policy != nil { policy.action(o) } else { h.act(o) }
+        let r = env.step(a)
+        o = r.obs; ret += r.reward; steps += 1
+        if steps % 10 == 0 {
+            tlm::plot("hull_x", env.q[0], float(steps) / 50.0)
+            tlm::plot("hull_angle", env.q[2], float(steps) / 50.0)
+            tlm::plot("return", ret, float(steps) / 50.0)
+        }
+        if r.done or r.truncated {
+            let how = if env.game_over { "fell" } else if r.truncated { "ran out of time" } else { "reached the end" }
+            print(f"  episode {ep + 1}: return {ret:7.1f}, {steps} steps, reached x = {env.q[0]:.1f} of {bipedal_walker.TERRAIN_STEP * 190.0:.1f}, {how}")
+            break
+        }
+    }
+    returns.push(ret)
+}
+let mean = returns.sum() / float(len(returns))
+print(f"{name}: mean return {mean:.1f} (Gym's bar for solved: 300)")
+tlm::status(f"{name}: {mean:.1f}")

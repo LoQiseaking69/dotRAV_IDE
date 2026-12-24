@@ -1,0 +1,55 @@
+# Unit tests for Kestrel's pure logic — no simulator needed.
+#     tulpa test workspace/kestrel/tests/kestrel_test.rav
+
+import "../lib/kestrel"
+
+define_test!(light_arm_joints_get_low_gains, {
+    assert kestrel.gains("left_elbow_motor")[0] < kestrel.gains("left_shoulder_y_motor")[0]
+    assert kestrel.gains("left_knee_motor")[0] == 400.0
+    assert kestrel.gains("right_ankle_x_motor")[0] == 300.0
+})
+
+define_test!(level_quaternion_gives_zero_roll_and_pitch, {
+    let r = kestrel.rpy([1.0, 0.0, 0.0, 0.0])
+    assert abs(r[0]) < 1e-12 and abs(r[1]) < 1e-12 and abs(r[2]) < 1e-12
+})
+
+define_test!(capture_point_error_tilts_the_ankles_within_the_clamp, {
+    let info = {actuators: [
+        {name: "left_ankle_y_motor", qposadr: 7, dofadr: 6, ctrlrange: [-120.0, 120.0]},
+        {name: "left_ankle_x_motor", qposadr: 8, dofadr: 7, ctrlrange: [-100.0, 100.0]},
+        {name: "left_hip_x_motor", qposadr: 9, dofadr: 8, ctrlrange: [-120.0, 120.0]}]}
+    let body = kestrel.Body(info: info)
+    let ctl = kestrel.Balance()
+    let off = ctl.offsets(body, {err: [0.05, 0.02]})
+    assert abs(off[0] - 0.15) < 1e-12
+    assert abs(off[1] + 0.08) < 1e-12
+    assert abs(off[2] - 0.06) < 1e-12
+    let big = ctl.offsets(body, {err: [1.0, 1.0]})
+    for v in big { assert abs(v) <= 0.35 }
+})
+
+define_test!(both_hands_close_toward_the_far_end_of_each_finger_s_range, {
+    let info = {actuators: [
+        {name: "left_index_motor", qposadr: 7, dofadr: 6, ctrlrange: [-0.5, 0.5]},
+        {name: "left_thumb_swing_motor", qposadr: 8, dofadr: 7, ctrlrange: [-0.5, 0.5]},
+        {name: "right_index_motor", qposadr: 9, dofadr: 8, ctrlrange: [-0.5, 0.5]},
+        {name: "right_thumb_swing_motor", qposadr: 10, dofadr: 9, ctrlrange: [-0.5, 0.5]}],
+        joints: [{name: "left_index", range: [-1.5708, 0.0]}, {name: "left_thumb_swing", range: [-1.5708, 1.5708]},
+                 {name: "right_index", range: [0.0, 1.5708]}, {name: "right_thumb_swing", range: [-1.5708, 1.5708]}]}
+    let body = kestrel.Body(info: info)
+    body.q_ref = [0.0; 4]
+    body.set_grip(1.0)
+    assert body.q_ref[0] < -1.2 and body.q_ref[2] > 1.2
+    assert body.q_ref[1] == -1.0 and body.q_ref[3] == 1.0
+    body.set_grip(0.0)
+    for v in body.q_ref { assert v == 0.0 }
+})
+
+define_test!(torques_stay_inside_each_actuator_s_range, {
+    let info = {actuators: [{name: "left_knee_motor", qposadr: 7, dofadr: 6, ctrlrange: [-120.0, 120.0]}]}
+    let body = kestrel.Body(info: info)
+    body.q_ref = [1.0]
+    let t = kestrel.Balance().torques(body, {err: [0.0, 0.0], q: [-1.0], dq: [0.0]}, [0.0; 7] + [500.0])
+    assert_eq!(t[0], 120.0)
+})

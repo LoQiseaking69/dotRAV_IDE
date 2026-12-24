@@ -1,0 +1,43 @@
+# CartPole in Tulpa: Gym's CartPole-v1 (500-step episodes; v0 with "v0", 200 steps), learned
+# from scratch by DQN from std/rl, then shown with the learned policy.
+#
+#     python -m tulpa_bridge run workspace/gym/cartpole.rav -- [steps] [v0] [ppo]
+#   steps   environment steps to train (default 50000)
+#   v0      200-step episodes (CartPole-v0); otherwise 500 (CartPole-v1)
+#   solved  v1 counts as solved at a mean return of 475 over 100 episodes, v0 at 195
+#
+# The physics is std/gym's CartPoleEnv: the same equations, constants and limits as Gym's.
+
+import "std/gym"
+import "std/rl"
+
+let steps = if len(ARGS) > 0 and ARGS[0].is_digit() { int(ARGS[0]) } else { 50000 }
+let v0 = "v0" in ARGS
+let max_steps = if v0 { 200 } else { 500 }
+let solved_at = if v0 { 195.0 } else { 475.0 }
+let name = if v0 { "CartPole-v0" } else { "CartPole-v1" }
+
+let env = gym.VecEnv(make: |k| gym.CartPoleEnv(max_steps: max_steps), n: 4)
+let eval_env = gym.VecEnv(make: |k| gym.CartPoleEnv(max_steps: max_steps), n: 4)
+let agent = rl.make("dqn", obs_dim: 4, n_actions: 2, hidden: [64, 64], lr: 5e-4, seed: 1)
+agent.eps_decay_steps = min(15000, steps / 3)
+agent.target_every = 500
+let exp = rl.Experiment(name: name.lower(), root: "runs", config: {env: name, algo: "dqn", steps: steps}, seed: 1)
+
+print(f"{name}: training DQN for {steps} steps")
+let t0 = millis()
+# DQN can unlearn a good policy late in training, so the best one seen is kept
+let best = {ret: -1.0, path: nil}
+fn keep_best(t, s) {
+    print(f"  step {t:6d}  greedy return {s.mean_return:6.1f} ± {s.std_return:5.1f}")
+    if s.mean_return >= best.ret { best.ret = s.mean_return; best.path = exp.checkpoint(agent, t) }
+}
+let summary = rl.train(agent, env, steps: steps, experiment: exp, eval_env: eval_env, eval_every: steps / 8, eval_episodes: 8,
+    on_eval: keep_best)
+print(f"trained in {(millis() - t0) / 1000.0:.1f} s; keeping the policy from {best.path}")
+agent.load(best.path)
+
+let final = rl.evaluate(agent, eval_env, 100)
+let verdict = if final.mean_return >= solved_at { "solved" } else { "not solved yet: train for more steps" }
+print(f"{name}, 100 episodes with the learned policy: mean return {final.mean_return:.1f} (solved at {solved_at}): {verdict}")
+tlm::status(f"{name}: {final.mean_return:.1f}")

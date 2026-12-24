@@ -1,0 +1,32 @@
+# Trains a BipedalWalker policy in Tulpa with TD3 (or SAC) from std/rl.
+#
+#     python -m tulpa_bridge run workspace/gym/train_walker.rav -- [steps] [sac] [v2] [hardcore]
+#   steps      environment steps (default 300000; a few hours on one CPU core with the nn
+#              backend, faster with `jax` or `torch` workers: add `jax` or `torch`)
+#   sac        SAC instead of TD3
+#
+# Checkpoints land in runs/<env>/checkpoints; walk one with
+#     walker.rav -- policy runs/<env>/checkpoints/step-N
+
+import "std/gym"
+import "std/rl"
+import "lib/bipedal_walker"
+
+let steps = 300000
+for a in ARGS { if a.is_digit() { steps = int(a) } }
+let algo = if "sac" in ARGS { "sac" } else { "td3" }
+let backend = if "jax" in ARGS { "jax" } else if "torch" in ARGS { "torch" } else { "nn" }
+let version = if "v2" in ARGS { 2 } else { 3 }
+let hardcore = "hardcore" in ARGS
+let name = f"bipedalwalker{if hardcore { 'hardcore' } else { '' }}-v{version}"
+
+let env = gym.VecEnv(make: |k| bipedal_walker.Walker(version: version, hardcore: hardcore), n: 1)
+let eval_env = gym.VecEnv(make: |k| bipedal_walker.Walker(version: version, hardcore: hardcore), n: 1)
+let agent = rl.make(algo, backend: backend, obs_dim: 24, act_dim: 4, hidden: [400, 300], lr: 3e-4,
+                    batch: 100, warmup: min(10000, steps / 10), seed: 1)
+let exp = rl.Experiment(name: name, root: "runs", config: {env: name, algo: algo, steps: steps}, seed: 1)
+print(f"{name}: training {algo} ({backend}) for {steps} steps")
+let summary = rl.train(agent, env, steps: steps, experiment: exp, eval_env: eval_env,
+    eval_every: max(1000, steps / 20), eval_episodes: 3, checkpoint_every: max(1000, steps / 10), log_every: max(500, steps / 100),
+    on_eval: |t, s| print(f"  step {t:7d}  return {s.mean_return:7.1f}"))
+print(f"done: {summary.episodes} episodes, last training return {summary.final_train_return:.1f}; checkpoint {summary.get('checkpoint', '-')}")

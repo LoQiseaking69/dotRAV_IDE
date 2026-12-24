@@ -1,7 +1,7 @@
 """.RAV IDE (formerly HermiSim) — simulation suite and IDE for Tulpa.
 
     python main.py                      # IDE (default)
-    python main.py workspace/morty      # open a project
+    python main.py workspace/kestrel    # open a project
     python main.py --classic            # the original tabbed dynamics viewer
     python -m tulpa_bridge run FILE.rav --model MODEL.xml   # headless co-simulation
 """

@@ -1,0 +1,74 @@
+# Tests for the Tulpa BipedalWalker and CartPole — no simulator needed.
+#     tulpa test workspace/gym/tests/gym_test.rav      (or Test ▸ Run Tests in .RAV IDE)
+
+import "../lib/bipedal_walker"
+import "std/gym"
+
+define_test!(walker_speaks_gym_s_shapes, {
+    nn::seed(3)
+    let env = bipedal_walker.Walker()
+    let o = env.reset()
+    assert_eq!(len(o), 24)
+    assert_eq!(env.act_dim, 4)
+    assert_eq!(env.max_steps, 1600)
+    let r = env.step([0.0, 0.0, 0.0, 0.0])
+    assert len(r.obs) == 24 and r.done == false
+    for f in o.slice(14, 24) { assert f >= 0.0 and f <= 1.0 }
+    assert_eq!(bipedal_walker.Walker(hardcore: true).max_steps, 2000)
+})
+
+define_test!(hardcore_terrain_has_obstacles_and_normal_has_none, {
+    nn::seed(4)
+    let flat = bipedal_walker.make_terrain(false)
+    assert_eq!(len(flat.boxes), 0)
+    assert_eq!(len(flat.xs), 200)
+    nn::seed(4)
+    let hard = bipedal_walker.make_terrain(true)
+    assert len(hard.boxes) > 0
+})
+
+define_test!(v3_lidar_sees_the_closest_hit_and_v2_the_furthest, {
+    # a ray straight down onto a stump on flat ground: v3 sees the stump's top, v2 the ground under it
+    let tr = bipedal_walker.Terrain()
+    for i in 0..10 { tr.xs.push(float(i) * bipedal_walker.TERRAIN_STEP); tr.ys.push(1.0) }
+    tr.boxes.push([1.0, 1.0, 3.0, 2.0])
+    let hits = tr.ray_hits([2.0, 4.0], [0.0, -1.0], 5.0)
+    let near = hits[0]; let far = hits[0]
+    for h in hits { near = min(near, h); far = max(far, h) }
+    assert abs(near - 2.0) < 1e-9
+    assert abs(far - 3.0) < 1e-9
+    let w2 = bipedal_walker.Walker(version: 2); w2.terrain = tr; w2.q = [2.0, 4.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let w3 = bipedal_walker.Walker(version: 3); w3.terrain = tr; w3.q = [2.0, 4.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    assert w2._lidar()[0] > w3._lidar()[0]
+})
+
+define_test!(a_hull_on_the_ground_ends_the_episode_with_minus_100, {
+    nn::seed(5)
+    let env = bipedal_walker.Walker()
+    env.reset()
+    env.q[1] = 3.5     # hull dropped onto the ground
+    let r = env.step([0.0, 0.0, 0.0, 0.0])
+    assert r.done
+    assert_eq!(r.reward, -100.0)
+})
+
+define_test!(gym_s_controller_walks_forward, {
+    nn::seed(1)
+    let env = bipedal_walker.Walker()
+    let o = env.reset()
+    let x0 = env.q[0]
+    let h = bipedal_walker.Heuristic()
+    for k in 0..150 { o = env.step(h.act(o)).obs }
+    assert env.q[0] - x0 > 3.0, f"walked {env.q[0] - x0}"
+    assert not env.game_over
+})
+
+define_test!(cartpole_v1_runs_500_steps_and_falls_when_pushed_one_way, {
+    nn::seed(6)
+    let env = gym.CartPoleEnv(max_steps: 500)
+    env.reset()
+    let n = 0
+    let r = nil
+    while true { r = env.step(1); n += 1; if r.done or r.truncated { break } }
+    assert r.done and n < 100
+})
