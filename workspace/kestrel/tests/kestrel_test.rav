@@ -7,6 +7,7 @@ define_test!(light_arm_joints_get_low_gains, {
     assert kestrel.gains("left_elbow_motor")[0] < kestrel.gains("left_shoulder_y_motor")[0]
     assert kestrel.gains("left_knee_motor")[0] == 400.0
     assert kestrel.gains("right_ankle_x_motor")[0] == 300.0
+    assert kestrel.gains("left_toe_motor")[0] == 8.0
 })
 
 define_test!(level_quaternion_gives_zero_roll_and_pitch, {
