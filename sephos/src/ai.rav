@@ -22,6 +22,8 @@ struct AiChat {
     models: list = []
     attach_file: bool = true
     attach_sel: bool = true
+    pending_context: str = ""        # set by the Inspect view: a function's pseudocode, for the next question
+    pending_chip: str = ""
     conversation_id: any = nil
     proc: any = nil
     _out: str = ""
@@ -98,7 +100,12 @@ struct AiChat {
     fn context_block(self, path, text, sel) {
         let parts = []
         let chip = []
-        if self.attach_sel and sel != nil and sel != "" {
+        if self.pending_context != "" {
+            parts.push(self.pending_context[0..MAX_CONTEXT_CHARS])
+            chip.push(self.pending_chip)
+            self.pending_context = ""
+            self.pending_chip = ""
+        } elif self.attach_sel and sel != nil and sel != "" {
             parts.push(f"Selected code:\n```tulpa\n{sel[0..MAX_CONTEXT_CHARS]}\n```")
             chip.push("selection")
         } elif self.attach_file and path != nil and text != nil {

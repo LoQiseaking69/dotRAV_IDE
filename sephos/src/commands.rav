@@ -93,6 +93,8 @@ fn ide_commands(ide) {
         _c("new_fw", "New Firmware Project…", "", "Run", || ide.pick_board("new")),
         _c("deploy", "Deploy Project to Board…", "", "Run", || ide.run_current("deploy"), native),
         _c("bundle", "Bundle Standalone Executable", "", "Run", || ide.run_current("bundle")),
+        _c("inspect", "Inspect Binary…", "Ctrl+Alt+I", "Run", || ide.pick_binary()),
+        _c("inspect_build", "Inspect Last Build", "", "Run", || ide.inspect_last_build()),
         _c("sep", "", "", "Run", nil),
         _c("link_graph", "Show Tulpa Link Network", "", "Run", || ide.run_current("link_graph")),
         _c("bytecode", "Show Bytecode", "", "Run", || ide.run_current("bytecode")),
@@ -107,6 +109,7 @@ fn ide_commands(ide) {
         # Tulpa AI
         _c("ai_toggle2", "Toggle Chat", "Ctrl+Alt+B", "Tulpa AI", || ide.toggle_ai()),
         _c("ai_ask_sel", "Ask About Selection", "Ctrl+Shift+L", "Tulpa AI", || ide.ask_about_selection()),
+        _c("ai_ask_fn", "Ask About Inspected Function", "", "Tulpa AI", || ide.inspect_ask_ai()),
         _c("ai_new", "New Chat", "", "Tulpa AI", || ide.ai.new_chat()),
         _c("ai_design", "Design a Model…", "", "Tulpa AI", || ide.show_builder("Tulpa AI")),
         _c("ai_settings", "Settings…", "", "Tulpa AI", || { ide.ai_open(); ide.ai.open_settings() }),

@@ -1,7 +1,8 @@
 # .RAV IDE for SephOS: the workbench around Tulpa Edit's editor (src/edit/). An activity bar picks
 # the side bar's view (Explorer, Search, Run, Machines), the bottom panel has Output, Problems and
 # a Tulpa terminal, and the centre shows the editor, a waveform for .vcd files, or the state-machine
-# diagrams of the current file. Keys go to the workbench first, then to the editor.
+# diagrams of the current file, the Model Builder, or the Inspect view, where Augur takes a
+# compiled program apart. Keys go to the workbench first, then to the editor.
 
 import "tulpa-ui" as ui
 from "edit/editor" import Editor, basename, dirname, pretty_path, abs_path, join_path, combo_of, fuzzy
@@ -16,6 +17,7 @@ from "machines" import parse_graph
 from "sim" import vane_exe, sim_start, sim_stop
 from "view3d" import View3d
 from "builder" import new_builder
+from "inspect" import new_inspector, is_binary, TABS
 
 const IDE_VERSION = "0.1.0"
 const SIDES = ["explorer", "search", "run", "machines"]
@@ -79,6 +81,8 @@ struct Ide {
     builder: any = nil               # the Model Builder (builder.rav), once opened
     builder_view3d: View3d = View3d(key: "vane-builder")
     _builder_changed_at: int = 0
+    inspect: any = nil               # the Inspect view (inspect.rav), once a binary is opened
+    last_build: any = nil            # the last bundle the Run menu made, for Inspect Last Build
 
     fn attach(self, ed, home = "", src_dir = "") {
         self.ed = ed
@@ -371,6 +375,117 @@ struct Ide {
         self.builder.ai_design(self.ai, self.ed.tulpa_exe(), self.ai_worker())
     }
 
+    # ---- Inspect: a compiled program taken apart by Augur (std/augur) ----
+    fn inspect_worker(self) { self.src_dir + "/inspect_worker.rav" }
+
+    fn show_inspect(self, path) {
+        if self.inspect == nil { self.inspect = new_inspector() }
+        if self.inspect.path != path or self.inspect.error != "" {
+            self.inspect.start(self.ed.tulpa_exe(), self.inspect_worker(), path)
+        }
+        self.centre = "inspect"
+        self.focus = "inspect"
+        self.ed.say(f"Inspect: {basename(path)} · Augur analyses it in the background")
+    }
+
+    # Run > Inspect Binary…: the binaries in the project (and the SephOS kernel, on SephOS)
+    fn pick_binary(self) {
+        let found = []
+        if self.last_build != nil and os::is_file(self.last_build) { found.push(self.last_build) }
+        for p in ["/boot/sephos-kernel.elf"] { if os::is_file(p) and not (p in found) { found.push(p) } }
+        let stack = [[self.ed.root, 0]]
+        let seen = 0
+        while len(stack) > 0 and seen < 4000 {
+            let top = stack.pop()
+            let d = top[0]
+            let list = []
+            try { list = os::list_dir(d) } catch e { continue }
+            for name in list {
+                seen += 1
+                if name.starts_with(".") or name == "tulpa_modules" or name == "node_modules" or name == "target" { continue }
+                let p = join_path(d, name)
+                if os::is_dir(p) { if top[1] < 4 { stack.push([p, top[1] + 1]) }; continue }
+                let dot = name.contains(".")
+                let ext = if dot { name.split(".").pop().lower() } else { "" }
+                if (not dot or ext in ["elf", "o", "so", "exe", "dll", "wasm", "bin", "dylib", "efi", "ko"]) and not (p in found) and is_binary(p) { found.push(p) }
+            }
+        }
+        if len(found) == 0 { self.ed.say("No binaries in this project yet. Bundle a program (Run > Bundle) or open one from the Explorer."); return }
+        let items = []
+        for p in found {
+            let path = p
+            items.push({"label": basename(p), "detail": pretty_path(p), "run": || self.show_inspect(path)})
+        }
+        self.ed.open_overlay("ravcmd", "Inspect a binary with Augur", "", items)
+        self.ed.overlay["all"] = items
+    }
+
+    fn inspect_last_build(self) {
+        if self.last_build == nil or not os::is_file(self.last_build) { self.ed.say("Nothing built yet: Run > Bundle Standalone Executable makes one"); return }
+        self.show_inspect(self.last_build)
+    }
+
+    # Tulpa AI > Ask About This Function: the pseudocode goes to the chat as its context
+    fn inspect_ask_ai(self) {
+        let ins = self.inspect
+        if ins == nil or ins.ai_context() == nil { self.ed.say("Open a function in the Inspect view first"); return }
+        self.ai_open()
+        self.ai.pending_context = ins.ai_context()
+        self.ai.pending_chip = ins.sel
+        if self.ai.input.text == "" { self.ai.input.set("Explain what this function does") }
+        self.focus = "ai"
+    }
+
+    # opens the selected function's Tulpa source when Augur mapped it to a file in the project
+    fn inspect_open_source(self) {
+        let src = if self.inspect != nil { self.inspect.tulpa_source() } else { nil }
+        if src == nil { return }
+        # the file is named from its repository's root: try the project and the folders above it,
+        # and the repository the binary was built in (build/obj/X sits two folders down)
+        let bin_repo = dirname(dirname(dirname(self.inspect.path)))
+        let r = self.ed.root
+        let cands = [join_path(r, src.file), join_path(dirname(r), src.file), join_path(dirname(dirname(r)), src.file), join_path(bin_repo, src.file), src.file]
+        for c in cands { if os::is_file(c) { self.open_at(c, src.line, 1); return } }
+        self.ed.say(f"{src.file} isn't in this project (line {src.line})")
+    }
+
+    fn inspect_key(self, e) {
+        let ins = self.inspect
+        if e.key == "Escape" { self.focus = "editor"; return }
+        let fs = ins.shown_funcs()
+        if e.key == "ArrowDown" or e.key == "ArrowUp" {
+            let i = 0
+            for k, f in enumerate(fs) { if f.name == ins.sel { i = k } }
+            i = clamp(i + (if e.key == "ArrowDown" { 1 } else { -1 }), 0, max(0, len(fs) - 1))
+            if len(fs) > 0 { ins.select(fs[i].name) }
+            return
+        }
+        if e.key == "Enter" { if len(fs) > 0 and not fs.any(|f| f.name == ins.sel) { ins.select(fs[0].name) }; return }
+        if e.key == "Tab" {
+            let i = 0
+            for k, t in enumerate(TABS) { if t == ins.tab { i = k } }
+            ins.go(TABS[(i + 1) % len(TABS)])
+            return
+        }
+        ins.filter.key(e, self.ed.clip())
+        ins.list_scroll = 0.0
+    }
+
+    # an Explorer click on a binary opens it in the Inspect view instead of the editor
+    fn explorer_mouse(self, e) {
+        let ed = self.ed
+        if e.type == "mousedown" {
+            let rows = ed.explorer_rows()
+            let i = floor((e.y - e.box[1] - 4 + ed.explorer_scroll) / 24.0)
+            if i >= 0 and i < len(rows) and not rows[i].dir and is_binary(rows[i].path) {
+                self.show_inspect(rows[i].path)
+                return
+            }
+        }
+        ed.explorer_mouse(e)
+        if e.type == "mousedown" { self.focus = "editor"; if ed.buf().path != nil { self.centre = "editor"; self.note_recent(ed.buf().path) }; self.sync_centre() }
+    }
+
     fn builder_key(self, e) {
         let b = self.builder
         let ed = self.ed
@@ -568,6 +683,11 @@ struct Ide {
             }
             for p in found.keys() { ed.diags[p] = found[p] }
             if len(found) > 0 { self.bottom = "problems" }
+        }
+        # a bundle that worked is the one Run > Inspect Last Build opens
+        if ok and self.run_kind == "bundle" and self.run_file != nil and self.run_file.ends_with(".rav") {
+            let out = self.run_file[0..len(self.run_file) - 4]
+            if os::is_file(out) { self.last_build = out; ed.panel_lines.push(f"[Run > Inspect Last Build shows what's inside {basename(out)}]") }
         }
         self.run_kind = ""
         # a native build that worked: run what it made
@@ -794,6 +914,10 @@ struct Ide {
             self.ai.input.key(e, ed.clip())
             return
         }
+        if self.focus == "inspect" and self.inspect != nil and self.centre == "inspect" and ed.focus != "overlay" {
+            self.inspect_key(e)
+            return
+        }
         if self.focus == "builder" and self.builder != nil and self.centre == "builder" and ed.focus != "overlay" {
             self.builder_key(e)
             return
@@ -904,6 +1028,7 @@ struct Ide {
         if self.builder != nil and self.builder_tick(now) { changed = true }
         if self.poll_repl() { changed = true }
         if self.ai.poll() { changed = true }
+        if self.inspect != nil and self.inspect.poll() { changed = true }
         if self._ver_proc != nil {
             try {
                 if self._ver_proc.poll() != nil {
@@ -920,6 +1045,7 @@ struct Ide {
     fn request_quit(self) {
         self.save_layout()
         self.ai.stop()
+        if self.inspect != nil { self.inspect.stop() }
         if self.repl != nil { try { self.repl.terminate() } catch e { } }
         self.ed.request_quit()
     }
@@ -927,7 +1053,7 @@ struct Ide {
 
 # commands the workbench answers itself before the editor sees the key
 fn _workbench_cmd(id) {
-    id in ["new_tulpa", "open_docs", "find_in_files", "goto_symbol", "palette", "dock_proofs", "ai_toggle", "ai_toggle2",
+    id in ["inspect", "new_tulpa", "open_docs", "find_in_files", "goto_symbol", "palette", "dock_proofs", "ai_toggle", "ai_toggle2",
            "ai_ask_sel", "native", "firmware", "fwvm", "verify", "builder", "view3d"]
 }
 

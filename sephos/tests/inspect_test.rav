@@ -1,0 +1,100 @@
+# The Inspect view: Augur (std/augur) taking a compiled program apart inside the IDE.
+import "tulpa-ui" as ui
+from "../src/app" import make_ide
+from "../src/inspect" import is_binary
+
+# a 131-byte x86-64 ELF whose entry point returns 42 (push rbp; mov rbp, rsp; mov eax, 42; pop rbp; ret)
+const TINY = [127, 69, 76, 70, 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 62, 0, 1, 0, 0, 0, 120, 0, 64, 0, 0, 0, 0, 0, 64, 0, 0, 0,
+              0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 64, 0, 56, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 5, 0, 0, 0, 0, 0,
+              0, 0, 0, 0, 0, 0, 0, 0, 64, 0, 0, 0, 0, 0, 0, 0, 64, 0, 0, 0, 0, 0, 131, 0, 0, 0, 0, 0, 0, 0, 131, 0, 0, 0, 0, 0,
+              0, 0, 0, 16, 0, 0, 0, 0, 0, 0, 85, 72, 137, 229, 184, 42, 0, 0, 0, 93, 195]
+
+fn tmpdir() {
+    let d = f"/tmp/ravide-in-{proc::pid()}-{crypto::random_hex(4)}"
+    os::mkdir(d)
+    d
+}
+
+fn start(args, home) {
+    let made = make_ide(args, 1280, 800, home)
+    let rec = ui.Recorder(width: 1280, height: 800)
+    made[1].backend = rec
+    rec.open("t", 1280, 800)
+    made[1].render()
+    [made[0], made[1], rec]
+}
+
+fn has_text(t, s) { t[2].texts().any(|x| x.contains(s)) }
+
+fn wait_for(t, cond) {
+    let n = 0
+    while not cond() and n < 600 {
+        t[0].tick(millis())
+        time::sleep(0.05)
+        n += 1
+    }
+    t[1].render()
+}
+
+define_test!(binaries_are_told_apart_from_text, {
+    let d = tmpdir()
+    write_bytes(f"{d}/tiny", TINY)
+    write_file(f"{d}/main.rav", "print(1)\n")
+    assert is_binary(f"{d}/tiny")
+    assert not is_binary(f"{d}/main.rav")
+    assert not is_binary(f"{d}/missing")
+    os::remove_tree(d)
+})
+
+define_test!(inspect_decompiles_a_binary_with_its_addresses_and_bytes, {
+    let d = tmpdir()
+    write_file(f"{d}/main.rav", "print(1)\n")
+    write_bytes(f"{d}/tiny", TINY)
+    let t = start([f"{d}/main.rav"], d)
+    let ide = t[0]
+    ide.show_inspect(f"{d}/tiny")
+    let ins = ide.inspect
+    wait_for(t, || ins.code.get("_start", nil) != nil or ins.error != "")
+    assert_eq!(ins.error, "")
+    assert_eq!(ide.centre, "inspect")
+    assert_eq!(ins.sel, "_start")
+    assert has_text(t, "Inspect · tiny")
+    assert has_text(t, "elf x86_64 · 1 functions")
+    assert has_text(t, "return 42;")
+    # a line cites its address, and clicking it shows the bytes behind it
+    let lines = ins.code["_start"].text.split("\n")
+    let k = 0
+    for i, l in enumerate(lines) { if l.contains("return 42;") { k = i } }
+    ins.pick_line(k)
+    wait_for(t, || ins.bytes != nil)
+    assert_eq!(ins.bytes.va, "0x400082")
+    assert has_text(t, "file offset 130")
+    # the other views
+    ins.go("Disassembly")
+    wait_for(t, || ins.asm.get("_start", nil) != nil)
+    assert has_text(t, "mov eax, 0x2a")
+    # Tulpa AI gets the pseudocode only when asked, in its own panel
+    assert_eq!(ide.ai.pending_context, "")
+    ide.inspect_ask_ai()
+    assert ide.ai.pending_context.contains("return 42;")
+    assert_eq!(ide.ai.pending_chip, "_start")
+    ide.request_quit()
+    os::remove_tree(d)
+})
+
+define_test!(the_run_menu_finds_binaries_in_the_project, {
+    let d = tmpdir()
+    write_file(f"{d}/main.rav", "print(1)\n")
+    os::mkdir(f"{d}/build")
+    write_bytes(f"{d}/build/tiny", TINY)
+    let t = start([f"{d}/main.rav"], d)
+    let ide = t[0]
+    ide.pick_binary()
+    let items = ide.ed.overlay.all
+    assert_eq!(len(items), 1)
+    assert_eq!(items[0].label, "tiny")
+    items[0].run()
+    assert_eq!(ide.centre, "inspect")
+    ide.request_quit()
+    os::remove_tree(d)
+})
