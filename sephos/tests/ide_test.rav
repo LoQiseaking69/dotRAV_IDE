@@ -3,6 +3,7 @@ import "tulpa-ui" as ui
 from "../src/app" import make_ide
 from "../src/sim" import vane_exe
 from "../src/project" import load_project
+from "../src/builder" import parse_model_json
 
 fn tmpdir() {
     let d = f"/tmp/ravide-test-{proc::pid()}-{crypto::random_hex(4)}"
@@ -255,5 +256,71 @@ define_test!(the_3d_view_shows_live_frames_while_a_simulation_runs_and_stills_af
     assert v.shown > before, "a still after orbiting"
     t[1].render()
     assert has_text(t, "3D View")
+    os::remove_tree(d)
+})
+
+define_test!(the_model_builder_makes_a_model_tulpa_vane_draws_and_saves_it, {
+    let vane = vane_for_test()
+    let d = tmpdir()
+    write_file(f"{d}/main.rav", "print(1)\n")
+    let t = start([d])
+    let ide = t[0]
+    if vane != nil { ide.vane = vane }
+    run(t, |r| r.key("m", ctrl: true, alt: true))
+    assert_eq!(ide.centre, "builder")
+    let b = ide.builder
+    b.go("Bodies")
+    b.add()
+    # the keys reach the form: the position field, retyped
+    b.focus = 2
+    run(t, |r| { r.key("a", ctrl: true); r.type_text("0 0 1") })
+    assert_eq!(b.parts.Bodies[0].pos, "0 0 1")
+    run(t, |r| r.key("Tab"))
+    assert_eq!(b.focus, 3)
+    b.go("Joints")
+    b.add()
+    assert_eq!(b.parts.Joints[0].body, "body1")
+    b.go("Actuators")
+    b.add()
+    assert_eq!(b.parts.Actuators[0].joint, "joint1")
+    assert_eq!(b.problems(), [])
+    if vane != nil {
+        let n = 0
+        while ide.builder_view3d.shown == 0 and n < 200 { ide.tick(millis()); time::sleep(0.05); n += 1 }
+        assert ide.builder_view3d.shown >= 1, "the preview drew the model"
+    }
+    ide.builder_save()
+    assert os::is_file(f"{d}/my_robot.xml")
+    assert os::is_file(f"{d}/my_robot.builder.json")
+    assert read_file(f"{d}/my_robot.xml").contains("<motor name=\"motor1\" joint=\"joint1\"")
+    # opening that model again brings its parts back into the builder
+    ide.builder = nil
+    ide.ed.open(f"{d}/my_robot.xml", nil, nil)
+    ide.show_builder()
+    assert_eq!(len(ide.builder.parts.Bodies), 1)
+    t[1].render()
+    assert has_text(t, "Model Builder")
+    os::remove_tree(d)
+})
+
+define_test!(a_tulpa_ai_design_in_the_builder_s_shape_becomes_parts, {
+    let answer = "Here it is:\n```json\n" + json::encode({"world": {"name": "arm"}, "parts": {
+        "Bodies": [{"name": "base", "pos": "0 0 0.1", "geom_type": "box", "geom_size": "0.1 0.1 0.05"},
+                   {"name": "link", "parent": "base", "pos": "0 0 0.1", "geom_type": "capsule", "geom_size": "0.03", "fromto": "0 0 0 0 0 0.3"}],
+        "Joints": [{"name": "shoulder", "body": "link", "type": "hinge", "axis": "0 1 0"}],
+        "Actuators": [{"name": "m", "joint": "shoulder"}]}}) + "\n```"
+    let j = parse_model_json(answer)
+    assert j != nil
+    let d = tmpdir()
+    let t = start([d])
+    let ide = t[0]
+    ide.show_builder("Tulpa AI")
+    let b = ide.builder
+    assert b.load_spec(j)
+    assert_eq!(b.world.name, "arm")
+    assert_eq!(len(b.parts.Bodies), 2)
+    assert_eq!(b.parts.Bodies[1].geom_rgba, "0.4 0.6 0.9 1")
+    assert_eq!(b.problems(), [])
+    assert parse_model_json("no model here") == nil
     os::remove_tree(d)
 })

@@ -424,11 +424,15 @@ fn centre_tabs(ide) {
     for i, b in enumerate(ed.buffers) {
         if b.path == nil and b.text() == "" and len(ed.buffers) == 1 and ide.centre == "welcome" { continue }
         let idx = i
-        let active = ide.centre != "welcome" and ide.centre != "machines" and ide.centre != "view3d" and i == ed.active
+        let active = ide.centre != "welcome" and ide.centre != "machines" and ide.centre != "view3d" and ide.centre != "builder" and i == ed.active
         let icon = if b.path != nil and b.path.ends_with(".vcd") { "∿  " } else { "" }
         tabs.push(_tab(ide, icon + b.name, active, f"tab-{i}",
                        |e| { ed.active = idx; ed.focus = "editor"; ed.update_title(); ide.centre = "editor"; ide.sync_centre() },
                        |e| ed.close_tab(idx), LANG_DOT.get(b.lang, C.dim), b.dirty()))
+    }
+    if ide.builder != nil {
+        tabs.push(_tab(ide, "⬡  Model Builder", ide.centre == "builder", "tab-builder",
+                       |e| { ide.centre = "builder"; ide.focus = "builder" }, |e| { ide.builder = nil; if ide.centre == "builder" { ide.centre = "editor"; ide.focus = "editor" } }, C.accent))
     }
     if ide.view3d != nil {
         tabs.push(_tab(ide, "◈  3D View", ide.centre == "view3d", "tab-view3d",
@@ -516,6 +520,9 @@ fn centre(ide) {
             Canvas(|b| draw_view3d(ide, b), key: "view3d", style: Style(grow: 1),
                    on_mouse: |e| v.mouse(e), on_scroll: |e| v.scroll(e)),
         ], style: Style(grow: 1))
+    }
+    if ide.centre == "builder" and ide.builder != nil {
+        return builder_view(ide)
     }
     if ide.centre == "machines" and ide.machines != nil {
         return Column([
@@ -1143,6 +1150,192 @@ fn draw_machine_list(ide, box) {
 fn vcd_x(v, t, x0, w) { x0 + (t - v.t0) * w / max(1, v.t1 - v.t0) }
 
 
+# ---- Model Builder ----
+
+fn builder_view(ide) {
+    let b = ide.builder
+    let probs = b.problems()
+    let pages = []
+    for p in ["World", "Bodies", "Joints", "Actuators", "Sensors", "Cameras", "Tulpa AI", "XML"] {
+        let page = p
+        let n = len(b.parts.get(p, []))
+        let on = b.page == p
+        let key = "mb-page-" + p
+        let tint = if p == "Tulpa AI" { RAV } else { if on { C.text } else { C.dim } }
+        pages.push(Box([Row([
+            Text(if p == "Tulpa AI" { "✦  " + p } else { p }, style: Style(font_size: 13, color: tint, font_weight: if on { "bold" } else { nil })),
+            Spacer(),
+            if n > 0 { Text(str(n), style: Style(font_size: 11, color: C.faint)) } else { nil },
+        ], style: Style(align: "center"))], key: key, on_click: |e| { b.go(page); ide.focus = "builder" },
+            style: Style(padding: [8, 14], border_radius: 6, background: if on { C.accent_bg } else { if _hover(ide, key) { C.hover } else { nil } }, cursor: "pointer")))
+    }
+    let nav = Column(pages + [Spacer(),
+        Text(if len(probs) == 0 { "✓ Ready to simulate" } else { f"⚠ {probs[0]}" }, style: Style(font_size: 11, color: if len(probs) == 0 { C.green } else { C.amber }, line_height: 1.4)),
+    ], style: Style(width: 190, gap: 2, padding: [12, 8], background: C.panel))
+    let v = ide.builder_view3d
+    let preview = Column([
+        Row([
+            Text("Preview · drag to orbit", style: Style(font_size: 12, color: C.dim)),
+            Spacer(),
+            _btn(ide, "Reset view", |e| v.reset_camera(), "mb-v3-reset"),
+        ], style: Style(height: 36, gap: 4, padding: [0, 12], align: "center", background: C.panel)),
+        Canvas(|bx| draw_view3d_of(v, bx), key: "mb-view3d", style: Style(grow: 1),
+               on_mouse: |e| v.mouse(e), on_scroll: |e| v.scroll(e)),
+    ], style: Style(grow: 1))
+    let head = Row([
+        Text("⬡", style: Style(font_size: 15, color: C.accent)),
+        Text(f"Model Builder · {b.world.get('name', 'model')}", style: Style(font_size: 13, color: C.text, font_weight: "bold")),
+        if b.path != nil { Text(pretty_path(b.path), style: Style(font_size: 12, color: C.faint)) } else { nil },
+        Spacer(),
+        if b.note != "" { Text(b.note, style: Style(font_size: 12, color: C.dim)) } else { nil },
+        _ghost(ide, "Simulate", |e| ide.builder_simulate(), "mb-sim"),
+        _primary(ide, "Save model", |e| ide.builder_save(), "mb-save"),
+    ], style: Style(height: 48, gap: 10, padding: [0, 14], align: "center", background: C.chrome))
+    Column([head, _hline(), Row([nav, _vline(), Column([builder_page(ide)], style: Style(width: 420, background: C.bg)), _vline(), preview], style: Style(grow: 1, align: "stretch"))],
+           style: Style(grow: 1))
+}
+
+fn builder_page(ide) {
+    let b = ide.builder
+    let ed = ide.ed
+    if b.page == "Tulpa AI" {
+        let busy = b.ai_busy()
+        return Column([
+            _label("DESIGN WITH TULPA AI", 11, RAV),
+            _para("Describe the robot or scene. Tulpa AI designs it as parts here: bodies, joints, motors and sensors, for you to check, change and save. With parts already here, it changes them.", C.dim),
+            Canvas(|bx| field_ops(ed, b.ai_input, bx, ide.focus == "builder"), key: "mb-ai-input", style: Style(height: 34),
+                   on_mouse: |e| { if e.type == "mousedown" { ide.focus = "builder"; b.ai_input.cur = b.ai_input.col_at(e.x - e.box[0] - 8, ed.cw); b.ai_input.anchor = nil } }),
+            Row([
+                Box([Text(if busy { "■  Stop" } else { "✦  Design" }, style: Style(font_size: 13, color: "#ffffff", font_weight: "bold"))], key: "mb-ai-go",
+                    on_click: |e| { if busy { b.ai_stop() } else { ide.builder_design() } },
+                    style: Style(padding: [8, 16], border_radius: 8, background: if busy { C.red } else { if _hover(ide, "mb-ai-go") { "#b9a2ff" } else { RAV } }, cursor: "pointer")),
+                if b.undo != nil { _ghost(ide, "Undo design", |e| b.undo_ai(), "mb-ai-undo") } else { nil },
+            ], style: Style(gap: 8)),
+            _para(if b.ai_status != "" { b.ai_status } else { if ide.ai.key == "" { "Add your API key with the gear in the Tulpa AI panel (Ctrl+Alt+B)." } else { f"Model: {ide.ai.model} · Enter designs" } },
+                  if busy { RAV } else { C.faint }),
+        ], style: Style(gap: 10, padding: [16, 16]))
+    }
+    if b.page == "XML" {
+        let lines = b.to_xml().split("\n")
+        let probs = b.problems()
+        return Column([
+            _label("MODEL FILE", 11, C.dim),
+            Canvas(|bx| { let ops = [rect_op(bx.x, bx.y, bx.w, bx.h, fill: "#0a0e14", radius: 6)]
+                          for i in 0..len(lines) { ops.push(text_op(bx.x + 10, bx.y + 6 + i * 17, bx.w - 20, 17, lines[i], color: C.text, size: 11, family: MONO)) }
+                          ops }, key: "mb-xml", style: Style(grow: 1)),
+            if len(probs) > 0 { Text("⚠ " + "\n⚠ ".join(probs), style: Style(font_size: 12, color: C.amber, line_height: 1.4)) } else { nil },
+        ], style: Style(gap: 8, padding: [16, 16], grow: 1))
+    }
+    let items = b.items()
+    let top = if b.page == "World" {
+        Row([_label("WORLD", 11, C.dim)], style: Style(height: 30, align: "center", padding: [0, 16]))
+    } else {
+        Row([_label(b.page.upper(), 11, C.dim), Text(f"· {len(items)}", style: Style(font_size: 11, color: C.faint)), Spacer(),
+             _btn(ide, "+ Add", |e| { b.add(); ide.focus = "builder" }, "mb-add"),
+             _btn(ide, "Remove", |e| b.remove(), "mb-remove", false, nil, b.sel < 0)], style: Style(height: 40, gap: 6, align: "center", padding: [0, 10, 0, 16]))
+    }
+    Column([top, Canvas(|bx| draw_mb_form(ide, bx), key: "mb-form", style: Style(grow: 1),
+                        on_mouse: |e| mb_form_mouse(ide, e), on_scroll: |e| { b.scroll = max(0.0, b.scroll + e.dy) })],
+           style: Style(grow: 1))
+}
+
+# The builder's form as rows: the parts on the page, then the selected part's (or the world's)
+# fields, a label beside each field. Drawn in one canvas, so it scrolls when it's taller than the
+# window. -> [{kind: "item"|"rule"|"field"|"hint", i, y, h}]
+fn mb_rows(ide) {
+    let b = ide.builder
+    let out = []
+    let y = 4.0
+    if b.page != "World" {
+        let items = b.items()
+        for i in 0..len(items) {
+            out.push({"kind": "item", "i": i, "y": y, "h": 28.0})
+            y += 28.0
+        }
+        if len(items) == 0 { out.push({"kind": "hint", "i": 0, "y": y, "h": 28.0}); y += 28.0 }
+        out.push({"kind": "rule", "i": 0, "y": y + 6.0, "h": 13.0})
+        y += 20.0
+    }
+    for i in 0..len(b.fields) {
+        out.push({"kind": "field", "i": i, "y": y, "h": 40.0})
+        y += 40.0
+    }
+    if b.page != "World" and len(b.fields) == 0 and len(b.items()) > 0 { out.push({"kind": "hint", "i": 1, "y": y, "h": 28.0}) }
+    out
+}
+
+fn draw_mb_form(ide, box) {
+    let b = ide.builder
+    let ed = ide.ed
+    let rows = mb_rows(ide)
+    let total = if len(rows) > 0 { rows[len(rows) - 1].y + rows[len(rows) - 1].h + 12.0 } else { 0.0 }
+    b.scroll = clamp(b.scroll, 0.0, max(0.0, total - box.h))
+    let ops = [{"op": "clip", "x": box.x, "y": box.y, "w": box.w, "h": box.h}]
+    let items = b.items()
+    let labels = b.labels()
+    let lw = min(170.0, box.w * 0.42)
+    for r in rows {
+        let y = box.y + r.y - b.scroll
+        if y + r.h < box.y or y > box.y + box.h { continue }
+        if r.kind == "item" {
+            let it = items[r.i]
+            let on = r.i == b.sel
+            if on { ops.push(rect_op(box.x + 8, y, box.w - 16, r.h - 2, radius: 6, fill: C.accent_bg)) }
+            ops.push(text_op(box.x + 18, y, 160, r.h - 2, it.get("name", "?"), color: if on { C.text } else { "#b5c1d1" }, size: 13))
+            let extra = if b.page == "Joints" { f"{it.get('type', '')} → {it.get('body', '')}" } else { if b.page == "Actuators" { f"{it.get('type', '')} → {it.get('joint', '')}" } else { if b.page == "Bodies" { it.get("geom_type", "") + (if it.get("parent", "") != "" { f" in {it.get('parent')}" } else { "" }) } else { if b.page == "Sensors" { f"{it.get('type', '')} → {it.get('target', '')}" } else { "" } } } }
+            ops.push(text_op(box.x + 180, y, box.w - 196, r.h - 2, extra, color: C.faint, size: 11))
+        } elif r.kind == "rule" {
+            ops.push(rect_op(box.x + 16, y + 6, box.w - 32, 1, fill: C.line))
+        } elif r.kind == "hint" {
+            ops.push(text_op(box.x + 18, y, box.w - 36, r.h, if r.i == 0 { f"No {b.page.lower()} yet: + Add makes one." } else { "Pick one to change it." }, color: C.faint, size: 12))
+        } else {
+            let f = b.fields[r.i]
+            ops.push(text_op(box.x + 16, y + 4, lw - 12, 30, labels[r.i], color: C.dim, size: 11))
+            ops = ops + field_ops(ed, f, {"x": box.x + 16 + lw, "y": y + 4, "w": box.w - 32 - lw, "h": 30}, ide.focus == "builder" and b.focus == r.i)
+        }
+    }
+    ops.push({"op": "unclip"})
+    ops
+}
+
+fn mb_form_mouse(ide, e) {
+    if e.type != "mousedown" { return }
+    let b = ide.builder
+    ide.focus = "builder"
+    let y = e.y - e.box[1] + b.scroll
+    for r in mb_rows(ide) {
+        if y >= r.y and y < r.y + r.h {
+            if r.kind == "item" { b.select(r.i) }
+            elif r.kind == "field" {
+                let lw = min(170.0, e.box[2] * 0.42)
+                b.focus = r.i
+                let f = b.fields[r.i]
+                f.cur = f.col_at(e.x - e.box[0] - 16 - lw - 8, ide.ed.cw)
+                f.anchor = nil
+            }
+            return
+        }
+    }
+}
+
+# a paragraph wrapped to the builder's form width, as lines
+fn _para(text, color, size = 12) {
+    Column(ui.wrap_text(text, 386.0, size).map(|l| Text(l, style: Style(font_size: size, color: color))), style: Style(gap: 3))
+}
+
+fn draw_view3d_of(v, box) {
+    let ops = [rect_op(box.x, box.y, box.w, box.h, fill: T.bg)]
+    if v.have {
+        let s = min(box.w / float(v.w), box.h / float(v.h))
+        let w = float(v.w) * s
+        let h = float(v.h) * s
+        ops.push(image_op(box.x + (box.w - w) / 2.0, box.y + (box.h - h) / 2.0, w, h, v.key))
+    } else {
+        ops.push(text_op(box.x, box.y + box.h / 2.0 - 12.0, box.w, 24, if v.note != "" { v.note } else { "Add a body to see it here" }, color: C.dim, size: 13, align: "center"))
+    }
+    ops
+}
+
 # the newest frame, as large as fits with its shape kept
 fn draw_view3d(ide, box) {
     let v = ide.view3d
@@ -1151,7 +1344,7 @@ fn draw_view3d(ide, box) {
         let s = min(box.w / float(v.w), box.h / float(v.h))
         let w = float(v.w) * s
         let h = float(v.h) * s
-        ops.push(image_op(box.x + (box.w - w) / 2.0, box.y + (box.h - h) / 2.0, w, h, "vane-view"))
+        ops.push(image_op(box.x + (box.w - w) / 2.0, box.y + (box.h - h) / 2.0, w, h, v.key))
     } else {
         ops.push(text_op(box.x, box.y + box.h / 2.0 - 12.0, box.w, 24, if v.note != "" { v.note } else { "Tulpa-vane is drawing…" }, color: C.dim, size: 13, align: "center"))
     }

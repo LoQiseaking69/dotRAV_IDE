@@ -99,6 +99,7 @@ fn ide_commands(ide) {
         _c("ast", "Show Syntax Tree", "", "Run", || ide.run_current("ast")),
         _c("diagram", "State-Machine Diagrams", "", "Run", || ide.command("side_machines")),
         # Simulator
+        _c("builder", "Model Builder", "Ctrl+Alt+M", "Simulator", || ide.show_builder()),
         _c("view3d", "3D View", "Ctrl+Alt+3", "Simulator", || ide.show_view3d()),
         _c("view3d_reset", "Reset 3D Camera", "", "Simulator", || { if ide.view3d != nil { ide.view3d.reset_camera() } }),
         _c("sim_about", "About Tulpa-vane", "", "Simulator", || ide.sim_help()),
@@ -107,6 +108,7 @@ fn ide_commands(ide) {
         _c("ai_toggle2", "Toggle Chat", "Ctrl+Alt+B", "Tulpa AI", || ide.toggle_ai()),
         _c("ai_ask_sel", "Ask About Selection", "Ctrl+Shift+L", "Tulpa AI", || ide.ask_about_selection()),
         _c("ai_new", "New Chat", "", "Tulpa AI", || ide.ai.new_chat()),
+        _c("ai_design", "Design a Model…", "", "Tulpa AI", || ide.show_builder("Tulpa AI")),
         _c("ai_settings", "Settings…", "", "Tulpa AI", || { ide.ai_open(); ide.ai.open_settings() }),
         # Help
         _c("keys", "Keyboard Shortcuts", "", "Help", || ide.show_shortcuts()),
