@@ -90,7 +90,7 @@ cd workspace/morty && tulpa fpga/testbench.rav && tulpa board/motherboard.rav &&
 
 ## Kestrel: the full-size biped from CAD
 
-`workspace/kestrel/` drives `models/kestrel.xml`, a 59.0 kg, 1.67 m biped generated from the 3D Builds
+`workspace/kestrel/` drives `models/kestrel.xml`, a 67.2 kg, 1.67 m biped generated from the 3D Builds
 CAD model: every link's mass and inertia come from the real parts (RobStride RS04, RS03 and RS06
 actuators, Jetson AGX Thor, Livox Mid-360, RealSense D455). Each hand has five fingers on six tendon
 drives in the forearm (Actuonix PQ12-R): four two-link fingers and a thumb that swings across and bends.
@@ -188,7 +188,7 @@ gui/ide/               IDE: window, editor, LSP-aware panels, plots, VCD and mac
 gui/                   classic viewer, renderer, model builder
 physics_engine/        thread-safe MuJoCo engine + simulation state machine
 tulpa_bridge/          toolchain discovery, co-sim server (JSON-lines over TCP), runner, LSP client
-models/                kestrel.xml (33-actuator biped with five-finger hands, the default), morty.xml (18-actuator legacy humanoid), starter_model.xml
+models/                kestrel.xml (35-actuator biped with five-finger hands and air-driven toes, the default), morty.xml (18-actuator legacy humanoid), starter_model.xml
 workspace/morty/       Morty in Tulpa (legacy sample)
 workspace/kestrel/     Kestrel, the default robot: standing balance and hands
 workspace/gym/         BipedalWalker v2/v3/Hardcore and CartPole v0/v1 in Tulpa
