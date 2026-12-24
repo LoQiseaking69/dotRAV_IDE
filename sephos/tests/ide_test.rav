@@ -1,6 +1,8 @@
 # .RAV IDE driven through tulpa-ui's Recorder backend: the workbench around Tulpa Edit's editor.
 import "tulpa-ui" as ui
 from "../src/app" import make_ide
+from "../src/sim" import vane_exe
+from "../src/project" import load_project
 
 fn tmpdir() {
     let d = f"/tmp/ravide-test-{proc::pid()}-{crypto::random_hex(4)}"
@@ -145,5 +147,113 @@ define_test!(started_with_no_arguments_it_opens_home_documents, {
     let made = make_ide([], 1200, 760, d)
     assert_eq!(made[0].ed.root, f"{d}/Documents")
     assert_eq!(made[0].ed.buf().name, "main.rav")
+    os::remove_tree(d)
+})
+
+# Run (simulator) starts Tulpa-vane on the project's model and points the program at it.
+# Needs a built vane: $VANE, or ../Tulpa-vane/build/vane beside this repository.
+fn vane_for_test() {
+    let v = proc::env("VANE", "")
+    if v != "" and os::is_file(v) { return v }
+    let here = proc::cwd()
+    for c in [here + "/../../Tulpa-vane/build/vane", here + "/../../tulpa-vane/build/vane", "/usr/bin/vane"] {
+        if os::is_file(c) { return c }
+    }
+    nil
+}
+
+define_test!(run_in_simulator_uses_tulpa_vane, {
+    let vane = vane_for_test()
+    if vane == nil { print("skipped: no Tulpa-vane build (set VANE)"); return }
+    let d = tmpdir()
+    os::mkdir(f"{d}/models")
+    os::mkdir(f"{d}/proj")
+    write_file(f"{d}/models/arm.xml", "<mujoco model=\"arm\"><worldbody><body name=\"a\" pos=\"0 0 1\"><joint name=\"h\" type=\"hinge\" axis=\"0 1 0\"/><geom type=\"capsule\" fromto=\"0 0 0 0.5 0 0\" size=\"0.04\" mass=\"1\"/></body></worldbody><actuator><motor name=\"m\" joint=\"h\"/></actuator></mujoco>")
+    write_file(f"{d}/proj/main.rav", "let sim = cosim::connect()\nlet info = sim.info()\nsim.reset()\nlet o = sim.step([0.0], 100)\nprint(f\"engine {info.engine} nu {info.nu} t {o.time:.2f}\")\n")
+    write_file(f"{d}/proj/ravide.json", json::encode({"model": "../models/arm.xml", "run_configurations": [
+        {"name": "Swing", "kind": "cosim", "file": "main.rav", "args": []}]}))
+    let t = start([f"{d}/proj"])
+    let ide = t[0]
+    ide.vane = vane
+    assert_eq!(ide.configs()[0].model, f"{d}/models/arm.xml")
+    ide.run_config(ide.configs()[0])
+    assert ide.sim != nil
+    finish_run(t)
+    let out = "\n".join(ide.ed.panel_lines)
+    assert out.contains("[Tulpa-vane on 127.0.0.1:"), out
+    assert out.contains("engine tulpa-vane nu 1 t 0.20"), out
+    assert ide.sim == nil
+    os::remove_tree(d)
+})
+
+define_test!(stopping_a_simulator_run_stops_tulpa_vane, {
+    let vane = vane_for_test()
+    if vane == nil { print("skipped: no Tulpa-vane build (set VANE)"); return }
+    let d = tmpdir()
+    write_file(f"{d}/arm.xml", "<mujoco><worldbody><body name=\"a\" pos=\"0 0 1\"><joint name=\"h\" type=\"hinge\"/><geom type=\"sphere\" size=\"0.1\"/></body></worldbody></mujoco>")
+    # an absolute model path stays as given
+    write_file(f"{d}/main.rav", "let sim = cosim::connect()\nwhile true { sim.step([], 10) }\n")
+    write_file(f"{d}/ravide.json", json::encode({"model": f"{d}/arm.xml", "run_configurations": [
+        {"name": "Forever", "kind": "cosim", "file": "main.rav", "args": []}]}))
+    let t = start([d])
+    let ide = t[0]
+    ide.vane = vane
+    assert_eq!(ide.configs()[0].model, f"{d}/arm.xml")
+    ide.run_config(ide.configs()[0])
+    assert ide.sim != nil
+    let sp = ide.sim.proc
+    time::sleep(0.5)
+    ide.ed.stop_run()
+    ide.tick(millis())
+    assert ide.sim == nil
+    let n = 0
+    while sp.running() and n < 40 { time::sleep(0.05); n += 1 }
+    assert not sp.running()
+    os::remove_tree(d)
+})
+
+define_test!(finds_tulpa_vane_in_a_checkout_beside_this_repository, {
+    let d = tmpdir()
+    os::mkdir(f"{d}/dotRAV_IDE")
+    os::mkdir(f"{d}/dotRAV_IDE/sephos")
+    os::mkdir(f"{d}/dotRAV_IDE/sephos/src")
+    os::mkdir(f"{d}/Tulpa-vane")
+    os::mkdir(f"{d}/Tulpa-vane/build")
+    write_file(f"{d}/Tulpa-vane/build/vane", "")
+    if proc::env("VANE", "") == "" and not os::is_file("/usr/bin/vane") and not os::is_file("/usr/local/bin/vane") {
+        assert_eq!(vane_exe(nil, f"{d}/dotRAV_IDE/sephos/src"), f"{d}/Tulpa-vane/build/vane")
+    }
+    os::remove_tree(d)
+})
+
+define_test!(the_3d_view_shows_live_frames_while_a_simulation_runs_and_stills_after, {
+    let vane = vane_for_test()
+    if vane == nil { print("skipped: no Tulpa-vane build (set VANE)"); return }
+    let d = tmpdir()
+    write_file(f"{d}/arm.xml", "<mujoco><worldbody><geom type=\"plane\" size=\"2 2 0.1\"/><body name=\"a\" pos=\"0 0 1\"><joint name=\"h\" type=\"hinge\" axis=\"0 1 0\"/><geom type=\"capsule\" fromto=\"0 0 0 0.5 0 0\" size=\"0.05\"/></body></worldbody></mujoco>")
+    write_file(f"{d}/main.rav", "let sim = cosim::connect()\nsim.reset()\nfor i in 0..200 { sim.step([], 5) }\n")
+    write_file(f"{d}/ravide.json", json::encode({"model": "arm.xml", "run_configurations": [
+        {"name": "Swing", "kind": "cosim", "file": "main.rav", "args": []}]}))
+    let t = start([d])
+    let ide = t[0]
+    ide.vane = vane
+    ide.run_config(ide.configs()[0])
+    assert_eq!(ide.centre, "view3d")
+    let v = ide.view3d
+    assert v.frames != ""
+    finish_run(t)
+    assert v.shown >= 1, f"frames shown {v.shown}"
+    assert v.frames == ""
+    # orbiting with nothing running draws a still
+    let before = v.shown
+    v.mouse({"type": "mousedown", "x": 100.0, "y": 100.0})
+    v.mouse({"type": "mousemove", "x": 160.0, "y": 90.0})
+    v.mouse({"type": "mouseup", "x": 160.0, "y": 90.0})
+    assert v.az == 60.0
+    let n = 0
+    while v.shown == before and n < 200 { ide.tick(millis()); time::sleep(0.05); n += 1 }
+    assert v.shown > before, "a still after orbiting"
+    t[1].render()
+    assert has_text(t, "3D View")
     os::remove_tree(d)
 })

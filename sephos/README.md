@@ -27,8 +27,18 @@ the SephOS dock.
 | **Layout** | Drag the splitters; the side bar, bottom panel and Tulpa AI panel and their sizes come back next time. View > Reset Layout puts them back. |
 
 Native builds need clang, which SephOS doesn't have yet, so Native and Build say so instead of failing.
-Still to come on SephOS: the Tulpa physics engine in place of MuJoCo, the language server, packages,
-telemetry and network views, and Tulpa AI agent modes.
+**Run (simulator)** runs on [Tulpa-vane](https://github.com/HermiTech-L3C/Tulpa-vane), HermiTech's
+own physics and rendering engine: the IDE starts `vane serve` on the project's model (`"model"` in
+ravide.json, or a configuration's own `"model"`) and points the program's `cosim::connect()` at it.
+It looks for vane in `$VANE`, `/usr/bin/vane` (the SephOS apps disk puts it there), beside `tulpa`,
+then in a Tulpa-vane checkout next to this repository.
+
+**3D View** (Simulator > 3D View, `Ctrl+Alt+3`) shows what Tulpa-vane draws: the live simulation
+during a simulator run (it opens by itself), or a still of the project's model, or of the open
+model `.xml`, otherwise. Drag to orbit, use the wheel to zoom, and Reset view to go back.
+
+Still to come on SephOS: the Model Builder (where Tulpa AI designs models), the
+language server, packages, telemetry and network views, and Tulpa AI agent modes.
 
 ## Keys
 

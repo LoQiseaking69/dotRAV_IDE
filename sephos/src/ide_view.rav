@@ -424,11 +424,15 @@ fn centre_tabs(ide) {
     for i, b in enumerate(ed.buffers) {
         if b.path == nil and b.text() == "" and len(ed.buffers) == 1 and ide.centre == "welcome" { continue }
         let idx = i
-        let active = ide.centre != "welcome" and ide.centre != "machines" and i == ed.active
+        let active = ide.centre != "welcome" and ide.centre != "machines" and ide.centre != "view3d" and i == ed.active
         let icon = if b.path != nil and b.path.ends_with(".vcd") { "∿  " } else { "" }
         tabs.push(_tab(ide, icon + b.name, active, f"tab-{i}",
                        |e| { ed.active = idx; ed.focus = "editor"; ed.update_title(); ide.centre = "editor"; ide.sync_centre() },
                        |e| ed.close_tab(idx), LANG_DOT.get(b.lang, C.dim), b.dirty()))
+    }
+    if ide.view3d != nil {
+        tabs.push(_tab(ide, "◈  3D View", ide.centre == "view3d", "tab-view3d",
+                       |e| { ide.centre = "view3d" }, |e| { ide.view3d.frames = ""; if ide.sim == nil { ide.view3d = nil }; if ide.centre == "view3d" { ide.centre = "editor" } }, RAV))
     }
     if ide.machines != nil {
         tabs.push(_tab(ide, f"◇  {if ide.machines.path != nil { basename(ide.machines.path) } else { 'Diagram' }}", ide.centre == "machines", "tab-machines",
@@ -496,6 +500,21 @@ fn centre(ide) {
             ], style: Style(height: 36, gap: 4, padding: [0, 12], align: "center", background: C.panel)),
             Canvas(|b| draw_vcd(ide, b), key: "vcd", style: Style(grow: 1),
                    on_mouse: |e| vcd_mouse(ide, e), on_scroll: |e| vcd_scroll(ide, e)),
+        ], style: Style(grow: 1))
+    }
+    if ide.centre == "view3d" and ide.view3d != nil {
+        let v = ide.view3d
+        let what = if v.model != nil { basename(v.model) } else { "no model" }
+        let live = if v.frames != "" { f"live · {if ide.sim != nil { ide.sim.backend.upper() } else { 'CPU' }}" } else { "still" }
+        return Column([
+            Row([
+                Text(f"◈  {what} · {live} · drag to orbit, wheel to zoom", style: Style(font_size: 12, color: C.dim)),
+                Spacer(),
+                _btn(ide, "Reset view", |e| v.reset_camera(), "v3-reset"),
+                _btn(ide, "Source", |e| { ide.centre = "editor"; ide.sync_centre() }, "v3-src"),
+            ], style: Style(height: 36, gap: 4, padding: [0, 12], align: "center", background: C.panel)),
+            Canvas(|b| draw_view3d(ide, b), key: "view3d", style: Style(grow: 1),
+                   on_mouse: |e| v.mouse(e), on_scroll: |e| v.scroll(e)),
         ], style: Style(grow: 1))
     }
     if ide.centre == "machines" and ide.machines != nil {
@@ -1123,6 +1142,24 @@ fn draw_machine_list(ide, box) {
 
 fn vcd_x(v, t, x0, w) { x0 + (t - v.t0) * w / max(1, v.t1 - v.t0) }
 
+
+# the newest frame, as large as fits with its shape kept
+fn draw_view3d(ide, box) {
+    let v = ide.view3d
+    let ops = [rect_op(box.x, box.y, box.w, box.h, fill: T.bg)]
+    if v.have {
+        let s = min(box.w / float(v.w), box.h / float(v.h))
+        let w = float(v.w) * s
+        let h = float(v.h) * s
+        ops.push(image_op(box.x + (box.w - w) / 2.0, box.y + (box.h - h) / 2.0, w, h, "vane-view"))
+    } else {
+        ops.push(text_op(box.x, box.y + box.h / 2.0 - 12.0, box.w, 24, if v.note != "" { v.note } else { "Tulpa-vane is drawing…" }, color: C.dim, size: 13, align: "center"))
+    }
+    if v.have and v.note != "" {
+        ops.push(text_op(box.x + 12.0, box.y + box.h - 28.0, box.w - 24.0, 20, v.note, color: C.dim, size: 12))
+    }
+    ops
+}
 
 fn draw_vcd(ide, box) {
     let v = ide.vcd
