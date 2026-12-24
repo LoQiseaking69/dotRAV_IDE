@@ -1,0 +1,64 @@
+# Tulpa-vane, HermiTech's own physics and rendering engine (HermiTech-L3C/Tulpa-vane), as the
+# simulator behind "Run (simulator)". A co-simulation configuration starts `vane serve MODEL`,
+# then runs the program with TULPA_COSIM pointing at it, the way the desktop .RAV IDE does with
+# MuJoCo. Tulpa AI never drives the engine from here: models come from the project.
+
+# The vane program: $VANE, then SephOS's /usr/bin/vane, then one beside this Tulpa, then
+# a Tulpa-vane checkout next to this repository; nil when none is there.
+fn vane_exe(tulpa) {
+    let e = proc::env("VANE", "")
+    if e != "" and os::is_file(e) { return e }
+    let cands = ["/usr/bin/vane", "/usr/local/bin/vane"]
+    if tulpa != nil and tulpa.contains("/") { cands.push(_sim_parent(tulpa) + "/vane") }
+    let here = proc::env("RAVIDE_HOME", "")
+    if here != "" { cands.push(_sim_parent(here) + "/Tulpa-vane/build/vane") }
+    for c in cands { if os::is_file(c) { return c } }
+    nil
+}
+
+fn _sim_parent(p) {
+    let i = len(p) - 1
+    while i > 0 and p[i] != "/" { i -= 1 }
+    if i > 0 { p[0..i] } else { "/" }
+}
+
+# a/b/../c → a/c (SephOS and Linux both take "..", but the panel reads better without it)
+fn norm_path(p) {
+    let abs = p.starts_with("/")
+    let out = []
+    for s in p.split("/") {
+        if s == "" or s == "." { continue }
+        if s == ".." and len(out) > 0 and out[len(out) - 1] != ".." { out.pop(); continue }
+        out.push(s)
+    }
+    (if abs { "/" } else { "" }) + "/".join(out)
+}
+
+# Start the engine on `model`; {proc, addr, backend} or {error}.
+fn sim_start(vane, model, realtime) {
+    if not os::is_file(model) { return {"error": f"the model file isn't there: {model}"} }
+    let args = ["serve", model, "--port", "0"]
+    if realtime != nil and realtime > 0.0 { args = args + ["--realtime", str(realtime)] }
+    let p = nil
+    try { p = proc::start(vane, args, {"cwd": _sim_parent(model)}) } catch err { return {"error": f"couldn't start Tulpa-vane: {err}"} }
+    let line = nil
+    try { line = p.read_line(10.0) } catch err { }
+    if line == nil or not line.contains("listening on ") {
+        let why = ""
+        try { why = (p.read_stderr() or "").strip() } catch e { }
+        try { p.kill() } catch e { }
+        return {"error": if why != "" { why } else { "Tulpa-vane didn't start its server" }}
+    }
+    let addr = line.strip().split("listening on ")[1]
+    let backend = "cpu"
+    try {
+        let info = (p.read_stderr() or "")
+        if info.contains("\"backend\": \"gpu\"") { backend = "gpu" }
+    } catch e { }
+    {"proc": p, "addr": addr, "backend": backend}
+}
+
+fn sim_stop(s) {
+    if s == nil or s.get("proc", nil) == nil { return }
+    try { s.proc.kill() } catch e { }
+}

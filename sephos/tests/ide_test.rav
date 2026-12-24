@@ -147,3 +147,39 @@ define_test!(started_with_no_arguments_it_opens_home_documents, {
     assert_eq!(made[0].ed.buf().name, "main.rav")
     os::remove_tree(d)
 })
+
+# Run (simulator) starts Tulpa-vane on the project's model and points the program at it.
+# Needs a built vane: $VANE, or ../Tulpa-vane/build/vane beside this repository.
+fn vane_for_test() {
+    let v = proc::env("VANE", "")
+    if v != "" and os::is_file(v) { return v }
+    let here = proc::cwd()
+    for c in [here + "/../../Tulpa-vane/build/vane", here + "/../../tulpa-vane/build/vane", "/usr/bin/vane"] {
+        if os::is_file(c) { return c }
+    }
+    nil
+}
+
+define_test!(run_in_simulator_uses_tulpa_vane, {
+    let vane = vane_for_test()
+    if vane == nil { print("skipped: no Tulpa-vane build (set VANE)"); return }
+    let d = tmpdir()
+    os::mkdir(f"{d}/models")
+    os::mkdir(f"{d}/proj")
+    write_file(f"{d}/models/arm.xml", "<mujoco model=\"arm\"><worldbody><body name=\"a\" pos=\"0 0 1\"><joint name=\"h\" type=\"hinge\" axis=\"0 1 0\"/><geom type=\"capsule\" fromto=\"0 0 0 0.5 0 0\" size=\"0.04\" mass=\"1\"/></body></worldbody><actuator><motor name=\"m\" joint=\"h\"/></actuator></mujoco>")
+    write_file(f"{d}/proj/main.rav", "let sim = cosim::connect()\nlet info = sim.info()\nsim.reset()\nlet o = sim.step([0.0], 100)\nprint(f\"engine {info.engine} nu {info.nu} t {o.time:.2f}\")\n")
+    write_file(f"{d}/proj/ravide.json", json::encode({"model": "../models/arm.xml", "run_configurations": [
+        {"name": "Swing", "kind": "cosim", "file": "main.rav", "args": []}]}))
+    let t = start([f"{d}/proj"])
+    let ide = t[0]
+    ide.vane = vane
+    assert_eq!(ide.configs()[0].model, f"{d}/models/arm.xml")
+    ide.run_config(ide.configs()[0])
+    assert ide.sim != nil
+    finish_run(t)
+    let out = "\n".join(ide.ed.panel_lines)
+    assert out.contains("[Tulpa-vane on 127.0.0.1:"), out
+    assert out.contains("engine tulpa-vane nu 1 t 0.20"), out
+    assert ide.sim == nil
+    os::remove_tree(d)
+})

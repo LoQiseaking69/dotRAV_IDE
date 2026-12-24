@@ -99,8 +99,7 @@ fn ide_commands(ide) {
         _c("ast", "Show Syntax Tree", "", "Run", || ide.run_current("ast")),
         _c("diagram", "State-Machine Diagrams", "", "Run", || ide.command("side_machines")),
         # Simulator
-        _c("sim_note", "Tulpa Physics engine (coming next)", "", "Simulator", nil,
-           "The Tulpa Physics engine and 3D viewport are the next part of .RAV IDE for SephOS"),
+        _c("sim_about", "About Tulpa-vane", "", "Simulator", || ide.sim_help()),
         _c("cosim_remote", "Connect to a Remote Simulator…", "", "Simulator", || ide.remote_sim_help()),
         # Tulpa AI
         _c("ai_toggle2", "Toggle Chat", "Ctrl+Alt+B", "Tulpa AI", || ide.toggle_ai()),

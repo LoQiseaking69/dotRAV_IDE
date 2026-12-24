@@ -12,6 +12,8 @@ const KINDS = {
     "link_graph": "Tulpa Link network", "link_bridge": "Link bridge to board",
 }
 
+from "sim" import norm_path
+
 # Kinds that need a C compiler (the native build), which SephOS doesn't have yet
 const NATIVE_KINDS = ["native", "build", "firmware", "fwvm", "deploy"]
 
@@ -27,7 +29,7 @@ fn _base(p) {
 # The project in `root`: {name, entry, description, configs: [{name, kind, file, args}]}, or a
 # plain folder (no file) with no configurations.
 fn load_project(root) {
-    let proj = {"name": _base(root), "entry": nil, "description": "", "configs": [], "file": nil}
+    let proj = {"name": _base(root), "entry": nil, "description": "", "configs": [], "file": nil, "model": nil}
     for f in ["ravide.json", "hermisim.json"] {
         let p = _join(root, f)
         if not os::is_file(p) { continue }
@@ -38,13 +40,18 @@ fn load_project(root) {
         proj["name"] = data.get("name", proj.name)
         proj["entry"] = data.get("entry", nil)
         proj["description"] = data.get("description", "")
+        let pm = data.get("model", nil)
+        if pm != nil { proj["model"] = norm_path(_join(root, pm)) }
         for c in data.get("run_configurations", []) {
             let file = c.get("file", nil)
             if file == nil { continue }
             let args = []
             for a in c.get("args", []) { args.push(str(a)) }
+            let cm = c.get("model", nil)
             proj.configs.push({"name": c.get("name", file), "kind": c.get("kind", "run"),
-                               "file": _join(root, file), "args": args})
+                               "file": _join(root, file), "args": args,
+                               "model": if cm != nil { norm_path(_join(root, cm)) } else { proj.model },
+                               "realtime": float(c.get("realtime", 0.0))})
         }
         return proj
     }
@@ -65,8 +72,8 @@ fn file_configs(path) {
     ]
 }
 
-# The `tulpa` arguments for a configuration. A co-simulation runs as a plain program here: the
-# MuJoCo simulator isn't on SephOS, so its cosim::connect() reports that.
+# The `tulpa` arguments for a configuration. A co-simulation runs as a plain program; the IDE
+# starts Tulpa-vane beside it and points TULPA_COSIM at it (src/sim.rav).
 fn config_argv(c) {
     let k = c.kind
     let f = c.file
