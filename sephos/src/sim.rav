@@ -39,9 +39,14 @@ fn norm_path(p) {
 }
 
 # Start the engine on `model`; {proc, addr, backend} or {error}.
-fn sim_start(vane, model, realtime) {
+fn sim_start(vane, model, realtime, frames = "", cam = "") {
     if not os::is_file(model) { return {"error": f"the model file isn't there: {model}"} }
     let args = ["serve", model, "--port", "0"]
+    if frames != "" {
+        try { os::remove(frames) } catch e { }
+        if cam != "" { try { write_file(frames + ".cam", cam) } catch e { } }
+        args = args + ["--frames", frames, "--fps", "8", "--fw", "640", "--fh", "360"]
+    }
     if realtime != nil and realtime > 0.0 { args = args + ["--realtime", str(realtime)] }
     let p = nil
     try { p = proc::start(vane, args, {"cwd": _sim_parent(model)}) } catch err { return {"error": f"couldn't start Tulpa-vane: {err}"} }

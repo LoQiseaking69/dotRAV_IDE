@@ -99,6 +99,8 @@ fn ide_commands(ide) {
         _c("ast", "Show Syntax Tree", "", "Run", || ide.run_current("ast")),
         _c("diagram", "State-Machine Diagrams", "", "Run", || ide.command("side_machines")),
         # Simulator
+        _c("view3d", "3D View", "Ctrl+Alt+3", "Simulator", || ide.show_view3d()),
+        _c("view3d_reset", "Reset 3D Camera", "", "Simulator", || { if ide.view3d != nil { ide.view3d.reset_camera() } }),
         _c("sim_about", "About Tulpa-vane", "", "Simulator", || ide.sim_help()),
         _c("cosim_remote", "Connect to a Remote Simulator…", "", "Simulator", || ide.remote_sim_help()),
         # Tulpa AI

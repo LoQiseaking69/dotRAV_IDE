@@ -14,6 +14,7 @@ from "search" import find_in_files
 from "vcd" import parse_vcd
 from "machines" import parse_graph
 from "sim" import vane_exe, sim_start, sim_stop
+from "view3d" import View3d
 
 const IDE_VERSION = "0.1.0"
 const SIDES = ["explorer", "search", "run", "machines"]
@@ -73,6 +74,7 @@ struct Ide {
     _ver_proc: any = nil
     sim: any = nil                   # the running Tulpa-vane: {proc, addr, backend}
     vane: str = ""                   # the vane program, when set (otherwise found by vane_exe)
+    view3d: any = nil                # the 3D view (view3d.rav), once opened
 
     fn attach(self, ed, home = "", src_dir = "") {
         self.ed = ed
@@ -277,6 +279,36 @@ struct Ide {
         self.ed.overlay["all"] = items
     }
 
+    fn vane_path(self) { if self.vane != "" { self.vane } else { vane_exe(self.ed.tulpa_exe(), self.src_dir) } }
+
+    # the engine stops; the 3D view keeps the last frame and goes back to stills
+    fn end_sim(self) {
+        sim_stop(self.sim)
+        self.sim = nil
+        if self.view3d != nil {
+            self.view3d.frames = ""
+            self.view3d.dirty = false
+        }
+    }
+
+    # Simulator > 3D View: the running simulation, or a still of the project's (or this file's) model
+    fn show_view3d(self) {
+        if self.view3d == nil { self.view3d = View3d() }
+        let v = self.view3d
+        if self.sim == nil {
+            let m = self.project.get("model", nil)
+            let p = self.ed.buf().path
+            if p != nil and p.ends_with(".xml") { m = p }
+            if m == nil {
+                self.ed.say("No model to show: open a model .xml or add \"model\" to ravide.json")
+                return
+            }
+            if m != v.model or not v.have { v.model = m; v.dirty = true }
+        }
+        if self.vane_path() == nil { v.note = "Tulpa-vane isn't installed: put vane at /usr/bin/vane or set VANE" }
+        self.centre = "view3d"
+    }
+
     fn sim_help(self) {
         let vane = if self.vane != "" { self.vane } else { vane_exe(self.ed.tulpa_exe(), self.src_dir) }
         self.ed.panel_title = "Tulpa-vane"
@@ -369,12 +401,18 @@ struct Ide {
             } elif model == nil {
                 ed.panel_lines.push("[no model: add \"model\" to ravide.json for Tulpa-vane to simulate]")
             } else {
-                let s = sim_start(vane, model, c.get("realtime", 0.0))
+                if self.view3d == nil { self.view3d = View3d() }
+                let v = self.view3d
+                v.model = model
+                v.frames = f"/tmp/ravide-frames-{proc::pid()}.b64"
+                v.mtime = 0.0
+                let s = sim_start(vane, model, c.get("realtime", 0.0), v.frames, v.cam_text())
                 if s.get("error", nil) != nil {
                     ed.panel_lines.push(f"[Tulpa-vane: {s.error}]")
                 } else {
                     self.sim = s
                     env["TULPA_COSIM"] = s.addr
+                    self.centre = "view3d"
                     ed.panel_lines.push(f"[Tulpa-vane on {s.addr} · {pretty_path(model)} · {s.backend.upper()}]")
                 }
             }
@@ -393,8 +431,7 @@ struct Ide {
             ed.say(f"{kind_label(c.kind)}: {c.name} (Shift+F5 stops it)")
         } catch err {
             ed.run_proc = nil
-            sim_stop(self.sim)
-            self.sim = nil
+            self.end_sim()
             ed.panel_lines.push(f"couldn't start: {err}")
             ed.say(f"Couldn't start {c.name}: {err}", "error")
         }
@@ -416,8 +453,7 @@ struct Ide {
     # After a run ends: problems from check and prove output, diagrams from graph.
     fn after_run(self) {
         let ed = self.ed
-        sim_stop(self.sim)
-        self.sim = nil
+        self.end_sim()
         let ok = ed.panel_lines.any(|l| l.starts_with("[exited with code 0"))
         if self.run_kind == "prove" { self.read_proofs() }
         if self.run_kind == "check" or self.run_kind == "verify" or self.run_kind == "test" {
@@ -757,10 +793,10 @@ struct Ide {
         # Stop (Shift+F5, the menus, the Run view or the console) clears the run before this
         # tick sees it end: the engine goes with it
         if self.sim != nil and self.ed.run_proc == nil {
-            sim_stop(self.sim)
-            self.sim = nil
+            self.end_sim()
             changed = true
         }
+        if self.view3d != nil and self.view3d.poll(self.app, self.vane_path()) { changed = true }
         if self.poll_repl() { changed = true }
         if self.ai.poll() { changed = true }
         if self._ver_proc != nil {

@@ -1,0 +1,117 @@
+# The 3D view: what Tulpa-vane draws, in the centre of the workbench. While a simulator run is on,
+# the engine writes its newest frame to a file (vane serve --frames) and this view shows it; with
+# nothing running, it asks vane for a still of the project's model. Dragging orbits the camera,
+# the wheel zooms, and the camera reaches the engine through the frame file's .cam file.
+
+const V3_W = 640
+const V3_H = 360
+
+struct View3d {
+    model: any = nil                 # the model file shown
+    az: float = 90.0
+    el: float = -20.0
+    zoom: float = 1.0
+    frames: str = ""                 # the live frame file while a run is on, else ""
+    still: str = ""                  # where previews are written
+    mtime: float = 0.0               # of the frame last shown
+    shown: int = 0                   # frames shown so far
+    have: bool = false               # an image is uploaded
+    dirty: bool = true               # the still needs drawing again
+    proc: any = nil                  # a `vane render` for the still
+    drag: any = nil                  # {x, y, az, el}
+    note: str = ""                   # the last error, shown over the view
+    w: int = V3_W
+    h: int = V3_H
+
+    fn cam_text(self) { f"{self.az} {self.el} {self.zoom}\n" }
+
+    # tell the engine about the camera (live), or draw the still again
+    fn camera_moved(self) {
+        if self.frames != "" {
+            try { write_file(self.frames + ".cam", self.cam_text()) } catch e { }
+        } else {
+            self.dirty = true
+        }
+    }
+
+    fn reset_camera(self) {
+        self.az = 90.0
+        self.el = -20.0
+        self.zoom = 1.0
+        self.camera_moved()
+    }
+
+    fn mouse(self, e) {
+        if e.type == "mousedown" {
+            self.drag = {"x": e.x, "y": e.y, "az": self.az, "el": self.el}
+        } elif e.type == "mousemove" and self.drag != nil {
+            self.az = self.drag.az - (e.x - self.drag.x) * 0.5
+            self.el = clamp(self.drag.el - (e.y - self.drag.y) * 0.3, -89.0, 89.0)
+            self.camera_moved()
+        } elif e.type == "mouseup" {
+            self.drag = nil
+        }
+    }
+
+    fn scroll(self, e) {
+        self.zoom = clamp(self.zoom * (if e.dy > 0 { 1.1 } else { 1.0 / 1.1 }), 0.1, 10.0)
+        self.camera_moved()
+    }
+
+    # load a base64 RGBA file into the image the canvas draws
+    fn _load(self, app, path, w, h) {
+        if app == nil or app.backend == nil { return false }
+        let data = ""
+        try { data = read_file(path).strip() } catch e { return false }
+        if len(data) != (w * h * 4 + 2) / 3 * 4 { return false }
+        try { app.backend.put_image("vane-view", w, h, data) } catch e { }
+        self.w = w
+        self.h = h
+        self.have = true
+        self.shown += 1
+        true
+    }
+
+    # called every tick: true when the view changed
+    fn poll(self, app, vane) {
+        if self.frames != "" {
+            let st = nil
+            try { st = os::stat(self.frames) } catch e { return false }
+            if st == nil or st.mtime == self.mtime { return false }
+            self.mtime = st.mtime
+            let w = V3_W
+            let h = V3_H
+            try {
+                let sz = read_file(self.frames + ".size").strip().split(" ")
+                w = int(sz[0])
+                h = int(sz[1])
+            } catch e { }
+            return self._load(app, self.frames, w, h)
+        }
+        if self.proc != nil {
+            let code = nil
+            try { code = self.proc.poll() } catch e { code = -1 }
+            if code == nil { return false }
+            self.proc = nil
+            if code != 0 {
+                self.note = "Tulpa-vane couldn't draw this model"
+                return true
+            }
+            self.note = ""
+            return self._load(app, self.still, V3_W, V3_H)
+        }
+        if self.dirty and self.model != nil and vane != nil {
+            self.dirty = false
+            if self.still == "" { self.still = f"/tmp/ravide-view-{proc::pid()}.b64" }
+            try {
+                self.proc = proc::start(vane, ["render", self.model, "--out", self.still,
+                    "--width", str(V3_W), "--height", str(V3_H), "--aa", "1",
+                    "--az", str(self.az), "--el", str(self.el), "--zoom", str(self.zoom)], {})
+            } catch err {
+                self.note = f"couldn't start Tulpa-vane: {err}"
+                return true
+            }
+        }
+        false
+    }
+}

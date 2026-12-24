@@ -33,7 +33,11 @@ ravide.json, or a configuration's own `"model"`) and points the program's `cosim
 It looks for vane in `$VANE`, `/usr/bin/vane` (the SephOS apps disk puts it there), beside `tulpa`,
 then in a Tulpa-vane checkout next to this repository.
 
-Still to come on SephOS: the 3D viewport and the Model Builder (where Tulpa AI designs models), the
+**3D View** (Simulator > 3D View, `Ctrl+Alt+3`) shows what Tulpa-vane draws: the live simulation
+during a simulator run (it opens by itself), or a still of the project's model, or of the open
+model `.xml`, otherwise. Drag to orbit, use the wheel to zoom, and Reset view to go back.
+
+Still to come on SephOS: the Model Builder (where Tulpa AI designs models), the
 language server, packages, telemetry and network views, and Tulpa AI agent modes.
 
 ## Keys
