@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <!--
   KESTREL - HermiTech full-size bipedal research robot (successor to Morty).
-  Generated from the 3D Builds CAD model (every part's real geometry and mass): 66.88 kg, 1.67 m.
+  Generated from the 3D Builds CAD model (every part's real geometry and mass): 67.19 kg, 1.67 m.
   Printed in pieces that fit a 220 x 220 x 250 mm bed; the torso's and feet's joint bands and screws
   add 0.47 kg, added here to those bodies with their inertia scaled to match (an estimate).
   Every body's mass, centre and inertia come from the CAD parts it carries (restyled shells and the air
@@ -18,7 +18,8 @@
   Hips and knees: each hip pitch and knee turns on a pin held on both sides (an outboard cheek with a
   bearing at the hip). The knee actuator sits high on the thigh and drives the knee 1:1 through a crank and
   push rod; the crank and rod are lumped into the thigh here, so knee torque and range are unchanged.
-  Hip limits: inward roll stops at 6 deg and yaw at 30 deg, so one leg can't swing into the other.
+  Hips: 125 mm either side of the centre line. Inward roll stops at 6 deg, outward at 20 deg and yaw at
+  30 deg, so the legs don't meet each other or the hanging hands.
   Frame: x forward, y left, z up. Joint names keep Morty's where the joint exists on both robots.
 -->
 <mujoco model="kestrel">
@@ -51,22 +52,22 @@
     <camera name="front" pos="3.4 0.2 1.1" xyaxes="0 1 0 -0.12 0 1"/>
     <body name="pelvis" pos="0 0 1">
       <freejoint name="root"/>
-      <inertial pos="-0.0065215 4.5527e-05 0.015627" mass="6.7345" fullinertia="0.081886 0.037336 0.082631 -2.7967e-06 -0.00032155 -2.2783e-05"/>
-      <geom name="pelvis_g" type="ellipsoid" pos="-0.03 0 0.015" size="0.1188 0.1836 0.0702" rgba="0.604 0.631 0.671 1" contype="0" conaffinity="0" mass="0"/>
+      <inertial pos="-0.0068696 4.7531e-05 0.015598" mass="7.0500" fullinertia="0.11339 0.040088 0.11484 -2.1386e-06 -0.00032262 -2.3268e-05"/>
+      <geom name="pelvis_g" type="ellipsoid" pos="-0.03 0 0.015" size="0.1188 0.2106 0.0702" rgba="0.604 0.631 0.671 1" contype="0" conaffinity="0" mass="0"/>
       <geom name="hip_plate_g" type="box" pos="0.084 0 0.017" size="0.004 0.1 0.055" rgba="0.827 0.839 0.863 1" contype="0" conaffinity="0" mass="0"/>
-      <geom name="pelvis_c" type="box" pos="-0.03 0 0.015" size="0.11 0.17 0.065" rgba="0 0 0 0" class="vis" group="3"/>
-      <geom name="l_yaw_motor_g" type="cylinder" fromto="-0 0.1 0.006 -0 0.1 -0.0481" size="0.0490" rgba="0.17 0.19 0.21 1" class="vis"/>
-      <geom name="r_yaw_motor_g" type="cylinder" fromto="-0 -0.1 0.006 -0 -0.1 -0.0481" size="0.0490" rgba="0.17 0.19 0.21 1" class="vis"/>
+      <geom name="pelvis_c" type="box" pos="-0.03 0 0.015" size="0.11 0.195 0.065" rgba="0 0 0 0" class="vis" group="3"/>
+      <geom name="l_yaw_motor_g" type="cylinder" fromto="-0 0.125 0.006 -0 0.125 -0.0481" size="0.0490" rgba="0.17 0.19 0.21 1" class="vis"/>
+      <geom name="r_yaw_motor_g" type="cylinder" fromto="-0 -0.125 0.006 -0 -0.125 -0.0481" size="0.0490" rgba="0.17 0.19 0.21 1" class="vis"/>
       <geom name="waist_motor_g" type="cylinder" fromto="-0 0 0.08 -0 0 0.1341" size="0.0490" rgba="0.17 0.19 0.21 1" class="vis"/>
       <geom name="imu_g" type="box" pos="-0.07 0 -0.0357" size="0.012 0.019 0.0043" rgba="0.357 0.392 0.439 1" class="vis"/>
       <site name="imu" pos="-0.07 5.7173e-18 -0.0357" size="0.015" rgba="1 0.2 0.8 1"/>
-      <body name="left_hip_yaw" pos="-0 0.1 -0.05">
+      <body name="left_hip_yaw" pos="-0 0.125 -0.05">
         <joint name="left_hip_z" axis="0 0 1" range="-30 30" armature="0.005"/>
         <inertial pos="-0.099936 0.00016786 -0.059273" mass="2.6817" fullinertia="0.0078809 0.0098725 0.007679 9.4702e-06 -0.001859 9.3169e-06"/>
         <geom name="l_yaw_link_g" type="box" pos="-0.0619 0 -0.075" size="0.1198 0.062 0.075" rgba="0.604 0.631 0.671 1" class="vis"/>
         <geom name="l_roll_motor_g" type="cylinder" fromto="-0.131 0 -0.08 -0.0888 0 -0.08" size="0.0600" rgba="0.17 0.19 0.21 1" class="vis"/>
         <body name="left_hip_roll" pos="-0.075 0 -0.08">
-          <joint name="left_hip_x" axis="1 0 0" range="-6 35" armature="0.016"/>
+          <joint name="left_hip_x" axis="1 0 0" range="-6 20" armature="0.016"/>
           <inertial pos="0.064679 -0.0091101 -4.8962e-09" mass="2.4798" fullinertia="0.0046868 0.0061255 0.006148 0.00068794 2.8315e-09 -1.0162e-09"/>
           <geom name="l_roll_link_g" type="box" pos="0.075 0 1.1102e-16" size="0.075 0.054 0.064" rgba="0.604 0.631 0.671 1" class="vis"/>
           <geom name="l_pitch_motor_g" type="cylinder" fromto="0.075 -0.036 0 0.075 0.0062 0" size="0.0600" rgba="0.17 0.19 0.21 1" class="vis"/>
@@ -121,14 +122,14 @@
           </body>
         </body>
       </body>
-      <body name="right_hip_yaw" pos="-0 -0.1 -0.05">
+      <body name="right_hip_yaw" pos="-0 -0.125 -0.05">
         <joint name="right_hip_z" axis="0 0 1" range="-30 30" armature="0.005"/>
         <inertial pos="-0.099936 -0.00016806 -0.059273" mass="2.6817" fullinertia="0.0078809 0.0098726 0.007679 -9.4897e-06 -0.001859 -9.3538e-06"/>
         <geom name="r_yaw_link_g" type="box" pos="-0.0619 0 -0.075" size="0.1198 0.062 0.075" rgba="0.604 0.631 0.671 1" class="vis"/>
         <geom name="r_roll_motor_g" type="cylinder" fromto="-0.131 0 -0.08 -0.0888 0 -0.08" size="0.0600" rgba="0.17 0.19 0.21 1" class="vis"/>
         <body name="right_hip_roll" pos="-0.075 0 -0.08">
-          <joint name="right_hip_x" axis="1 0 0" range="-35 6" armature="0.016"/>
-          <inertial pos="0.064679 0.0091099 1.2536e-08" mass="2.4798" fullinertia="0.0046869 0.0061255 0.006148 -0.00068795 -3.0147e-09 -4.2391e-10"/>
+          <joint name="right_hip_x" axis="1 0 0" range="-20 6" armature="0.016"/>
+          <inertial pos="0.064679 0.0091099 1.2536e-08" mass="2.4798" fullinertia="0.0046869 0.0061255 0.006148 -0.00068795 -3.0147e-09 -4.239e-10"/>
           <geom name="r_roll_link_g" type="box" pos="0.075 0 1.1102e-16" size="0.075 0.054 0.064" rgba="0.604 0.631 0.671 1" class="vis"/>
           <geom name="r_pitch_motor_g" type="cylinder" fromto="0.075 0.036 0 0.075 -0.0062 0" size="0.0600" rgba="0.17 0.19 0.21 1" class="vis"/>
           <geom name="r_hip_cheek_g" type="box" pos="0.075 -0.064 0" size="0.029 0.006 0.029" rgba="0.118 0.129 0.145 1" class="vis"/>
@@ -502,6 +503,6 @@
     <force name="right_hand_force" site="right_wrist_site"/>
   </sensor>
   <keyframe>
-    <key name="stand" qpos="0 0 0.9771 1 0 0 0 -0 0 -0.25 0.5 -0.25 0 -0 0 -0.25 0.5 -0.25 0 0 0 0 -0 -0 -0 -0 -0 -0 -0 -0 -0 0 -0 0 -0 -0 -0 -0 -0 -0"/>
+    <key name="stand" qpos="0 0 0.9771 1 0 0 0 0 0 -0.25 0.5 -0.25 0 0 0 0 -0.25 0.5 -0.25 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0"/>
   </keyframe>
 </mujoco>
