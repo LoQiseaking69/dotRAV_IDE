@@ -90,7 +90,7 @@ cd workspace/morty && tulpa fpga/testbench.rav && tulpa board/motherboard.rav &&
 
 ## Kestrel: the full-size biped from CAD
 
-`workspace/kestrel/` drives `models/kestrel.xml`, a 59.0 kg, 1.67 m biped generated from the 3D Builds
+`workspace/kestrel/` drives `models/kestrel.xml`, a 61.5 kg, 1.67 m biped generated from the 3D Builds
 CAD model: every link's mass and inertia come from the real parts (RobStride RS04, RS03 and RS06
 actuators, Jetson AGX Thor, Livox Mid-360, RealSense D455). Each hand has five fingers on six tendon
 drives in the forearm (Actuonix PQ12-R): four two-link fingers and a thumb that swings across and bends.
