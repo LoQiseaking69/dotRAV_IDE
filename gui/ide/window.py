@@ -91,6 +91,7 @@ class WelcomePage(QScrollArea):
         acts = QHBoxLayout()
         for label, key, primary in [("Open Morty project", "morty", True), ("Open Autonomy lab", "autonomy", False),
                                     ("Open Firmware VM lab", "firmware_vm", False),
+                                    ("Open Kestrel", "kestrel", False), ("Open Gym classics", "gym", False),
                                     ("New Tulpa file", "new", False),
                                     ("Open folder…", "folder", False), ("Open model…", "model", False),
                                     ("New firmware project…", "firmware", False), ("Language guide", "guide", False)]:
@@ -645,6 +646,11 @@ class IdeWindow(QMainWindow):
         elif key == "firmware_vm":
             self.open_project(str(userdata.workspace() / "firmware_vm"))
             self.open_file(str(userdata.workspace() / "firmware_vm" / "rover.rav"))
+        elif key == "kestrel":
+            self.open_project(str(userdata.workspace() / "kestrel"))
+        elif key == "gym":
+            self.open_project(str(userdata.workspace() / "gym"))
+            self.open_file(str(userdata.workspace() / "gym" / "walker.rav"))
         elif key == "new":
             self.new_file()
         elif key == "folder":

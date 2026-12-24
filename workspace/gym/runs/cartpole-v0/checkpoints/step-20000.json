@@ -1,0 +1,1 @@
+{"config":{"algo":"dqn","batch":64,"double":true,"gamma":0.99,"hidden":[64,64],"lr":0.001,"n_actions":2,"obs_dim":4},"step":20000}

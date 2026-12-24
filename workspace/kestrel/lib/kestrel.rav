@@ -1,0 +1,111 @@
+# Kestrel's body model: actuator table, joint gains and state estimation.
+#
+# Kestrel is the full-size biped made from the 3D Builds CAD model (57.3 kg, 23 actuators:
+# RobStride RS04 at the hips and knees, RS03 at hip yaw, waist, ankles and shoulders, RS06 at
+# upper-arm yaw and elbows). Every hinge turns about +x, +y or +z on both sides, so one gain
+# and one sign serve the left and the right joint.
+
+const FOOT_HALF_LEN = 0.13
+const FOOT_HALF_WID = 0.065
+const FOOT_X_OFFSET = 0.04        # sole centre is 4 cm ahead of the ankle
+const CONTACT_N = 5.0             # newtons before a foot counts as loaded
+
+# Joint-space gains [kp N·m/rad, kd N·m·s/rad] by joint family, for a 250 Hz loop.
+# The upper-arm yaw and elbow turn light links, so their gains stay low.
+fn gains(name) {
+    if name.contains("grip") { return [20.0, 1.0] }
+    if name.contains("shoulder_z") or name.contains("elbow") { return [6.0, 0.12] }
+    if name.contains("shoulder") { return [30.0, 0.8] }
+    if name.contains("waist") { return [150.0, 6.0] }
+    if name.contains("ankle") { return [300.0, 12.0] }
+    [400.0, 15.0]
+}
+
+fn rpy(qt) {
+    let w = qt[0]; let x = qt[1]; let y = qt[2]; let z = qt[3]
+    let roll = atan2(2 * (w * x + y * z), 1 - 2 * (x * x + y * y))
+    let sp = clamp(2 * (w * y - z * x), -1.0, 1.0)
+    let yaw = atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))
+    [roll, asin(sp), yaw]
+}
+
+struct Body {
+    info
+    names = []
+    qadr = []
+    vadr = []
+    limits = []
+    kp = []
+    kd = []
+    q_ref = []
+    fn init(self) {
+        for a in self.info.actuators {
+            self.names.push(a.name.replace("_motor", ""))
+            self.qadr.push(a.qposadr)
+            self.vadr.push(a.dofadr)
+            self.limits.push(a.ctrlrange[1])
+            let g = gains(a.name)
+            self.kp.push(g[0]); self.kd.push(g[1])
+        }
+    }
+    fn n(self) { len(self.names) }
+    fn index(self, name) {
+        for i, n in enumerate(self.names) { if n == name { return i } }
+        error(f"Kestrel has no joint '{name}'")
+    }
+    fn capture_reference(self, o) { self.q_ref = self.qadr.map(|a| o.qpos[a]) }
+}
+
+# Everything the balance controller needs from one co-sim observation.
+fn sense(body, o) {
+    let q = body.qadr.map(|a| o.qpos[a])
+    let dq = body.vadr.map(|a| o.qvel[a])
+    let att = rpy(o.root_quat)
+    let lf = o.bodies.left_foot
+    let rf = o.bodies.right_foot
+    let fl = o.contacts.get("left_foot", {force: 0.0}).force
+    let fr = o.contacts.get("right_foot", {force: 0.0}).force
+    let centre = [(lf[0] + rf[0]) / 2 + FOOT_X_OFFSET, (lf[1] + rf[1]) / 2]
+    let z = max(0.3, o.com[2])
+    let w = sqrt(9.81 / z)
+    let xi = [o.com[0] + o.com_vel[0] / w, o.com[1] + o.com_vel[1] / w]
+    # distance from the capture point to the nearest edge of the support box (negative: outside)
+    let half_x = FOOT_HALF_LEN
+    let half_y = abs(lf[1] - rf[1]) / 2 + FOOT_HALF_WID
+    let margin = min(half_x - abs(xi[0] - centre[0]), half_y - abs(xi[1] - centre[1]))
+    {t: o.time, q: q, dq: dq, roll: att[0], pitch: att[1], com: o.com, xi: xi, centre: centre,
+     err: [xi[0] - centre[0], xi[1] - centre[1]], margin: margin, f_left: fl, f_right: fr,
+     fallen: o.com[2] < 0.55 or abs(att[0]) > 0.9 or abs(att[1]) > 0.9}
+}
+
+# Standing balance: joint PD round the crouch, plus gravity and Coriolis compensation from
+# the simulator, steered by the capture point (ankle pitch and roll, hip roll).
+struct Balance {
+    ankle_pitch: float = 3.0       # rad per metre of sagittal capture-point error
+    ankle_roll: float = -4.0
+    hip_roll: float = 3.0
+    max_offset: float = 0.35       # rad, clamp on any balance correction
+    stiffness: float = 1.0
+    fn offsets(self, body, s) {
+        let off = [0.0; body.n()]
+        for i, n in enumerate(body.names) {
+            let o = 0.0
+            if n.ends_with("ankle_y") { o = self.ankle_pitch * s.err[0] }
+            elif n.ends_with("ankle_x") { o = self.ankle_roll * s.err[1] }
+            elif n.ends_with("hip_x") { o = self.hip_roll * s.err[1] }
+            off[i] = clamp(o, -self.max_offset, self.max_offset)
+        }
+        off
+    }
+    fn torques(self, body, s, bias) {
+        let off = self.offsets(body, s)
+        let out = []
+        for i in 0..body.n() {
+            let t = self.stiffness * (body.kp[i] * (body.q_ref[i] + off[i] - s.q[i]) - body.kd[i] * s.dq[i])
+            t += self.stiffness * bias[body.vadr[i]]
+            out.push(clamp(t, -body.limits[i], body.limits[i]))
+        }
+        out
+    }
+    fn limp(self, body, s) { range(body.n()).map(|i| -0.5 * body.kd[i] * s.dq[i]) }
+}

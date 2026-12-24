@@ -1,0 +1,523 @@
+# BipedalWalker, rebuilt in Tulpa: the same task, observation, action and reward as Gym's
+# BipedalWalker-v2 and -v3 (and the Hardcore terrain), on a small planar physics engine written
+# here instead of Box2D.
+#
+#   import "lib/bipedal_walker"
+#   let env = bipedal_walker.Walker(version: 3, hardcore: false)
+#   let obs = env.reset()                    # 24 numbers
+#   let r = env.step([0.2, -0.5, 0.0, 0.3])  # hip, knee, hip, knee in -1..1
+#   # r = {obs, reward, done, truncated}
+#
+# Speaks the single-environment protocol of std/gym (reset / step, obs_dim, act_dim, act_space),
+# so gym.VecEnv(|| Walker(), n) feeds it to std/rl's PPO, SAC and TD3.
+#
+# The robot: a hull with two legs of two segments each, the sizes, masses, joint limits, motor
+# speeds and torque of Gym's version (Box2D units: SCALE = 30). Each 1/50 s step is 20 physics
+# substeps. Bodies move in reduced coordinates (hull x, y, angle; four joint angles) with an
+# exact planar mass matrix; the ground pushes back through stiff spring contacts with Coulomb
+# friction. Joint limits are stiff springs; the motors are velocity servos with a torque cap,
+# as Box2D's are.
+#
+# Versions: v2 reports the furthest lidar hit along each ray, as Gym's v2 did; v3 reports the
+# closest. Everything else is the same.
+
+import "std/gym"
+
+const SCALE = 30.0
+const FPS = 50.0
+const SUBSTEPS = 20
+const MOTORS_TORQUE = 80.0
+const SPEED_HIP = 4.0
+const SPEED_KNEE = 6.0
+const LIDAR_RANGE = 160.0 / 30.0
+const INITIAL_RANDOM = 5.0
+const LEG_DOWN = -8.0 / 30.0
+const LEG_W = 8.0 / 30.0
+const LEG_H = 34.0 / 30.0
+const VIEWPORT_W = 600.0
+const VIEWPORT_H = 400.0
+const TERRAIN_STEP = 14.0 / 30.0
+const TERRAIN_LENGTH = 200
+const TERRAIN_HEIGHT = 400.0 / 30.0 / 4.0
+const TERRAIN_GRASS = 10
+const TERRAIN_STARTPAD = 20
+const FRICTION = 0.7               # sqrt(leg 0.2 x ground 2.5), Box2D's friction mixing
+const GRAVITY = -10.0
+const K_GROUND = 20000.0            # N/m of penetration
+const D_GROUND = 150.0              # N per m/s into the ground
+const K_STICK = 3000.0             # N/m of tangential stretch while a contact sticks
+const D_STICK = 30.0               # N per m/s of tangential sliding
+const K_LIMIT = 1500.0             # N·m/rad past a joint limit
+const D_LIMIT = 8.0
+const K_MOTOR = 120.0                # N·m per rad/s of motor speed error, before the torque cap
+
+const GRASS = 0
+const STUMP = 1
+const STAIRS = 2
+const PIT = 3
+
+# ---------------------------------------------------------------- small geometry helpers
+
+fn _rot(a, v) { [cos(a) * v[0] - sin(a) * v[1], sin(a) * v[0] + cos(a) * v[1]] }
+fn _perp(v) { [-v[1], v[0]] }
+fn _rand_between(lo, hi) { lo + nn::uniform() * (hi - lo) }
+fn _randint(lo, hi) { min(hi - 1, lo + int(nn::uniform() * (hi - lo))) }   # numpy's integers(lo, hi)
+fn _sign(x) { if x > 0.0 { 1.0 } elif x < 0.0 { -1.0 } else { 0.0 } }
+
+# Solve M x = b (n x n, symmetric positive definite) by Gaussian elimination.
+fn _solve(M, b, n) {
+    let A = M.map(|row| row.map(|v| v))
+    let x = b.map(|v| v)
+    for c in 0..n {
+        let p = A[c][c]
+        for r in (c + 1)..n {
+            let f = A[r][c] / p
+            if f != 0.0 {
+                for k in c..n { A[r][k] -= f * A[c][k] }
+                x[r] -= f * x[c]
+            }
+        }
+    }
+    let c = n - 1
+    while c >= 0 {
+        let s = x[c]
+        for k in (c + 1)..n { s -= A[c][k] * x[k] }
+        x[c] = s / A[c][c]
+        c -= 1
+    }
+    x
+}
+
+# Polygon area, centroid and inertia about the centroid (unit density).
+fn _poly_mass(vs) {
+    let a = 0.0; let cx = 0.0; let cy = 0.0; let ix = 0.0
+    let n = len(vs)
+    for i in 0..n {
+        let p = vs[i]; let q = vs[(i + 1) % n]
+        let cr = p[0] * q[1] - q[0] * p[1]
+        a += cr; cx += (p[0] + q[0]) * cr; cy += (p[1] + q[1]) * cr
+        ix += cr * (p[0] * p[0] + p[0] * q[0] + q[0] * q[0] + p[1] * p[1] + p[1] * q[1] + q[1] * q[1])
+    }
+    a /= 2.0; cx /= 6.0 * a; cy /= 6.0 * a
+    let i0 = ix / 12.0
+    # a clockwise outline gives negative area and moment: same body
+    {area: abs(a), c: [cx, cy], inertia: abs(i0 - a * (cx * cx + cy * cy))}
+}
+
+# ---------------------------------------------------------------- terrain
+
+struct Terrain {
+    xs = []          # ground polyline
+    ys = []
+    boxes = []       # [x0, y0, x1, y1] stumps, stair steps and pit walls
+    fn height(self, x) {
+        let n = len(self.xs)
+        if x <= self.xs[0] { return self.ys[0] }
+        if x >= self.xs[n - 1] { return self.ys[n - 1] }
+        let i = min(n - 2, int(x / TERRAIN_STEP))
+        let t = (x - self.xs[i]) / (self.xs[i + 1] - self.xs[i])
+        self.ys[i] + t * (self.ys[i + 1] - self.ys[i])
+    }
+    fn slope(self, x) {
+        let n = len(self.xs)
+        let i = clamp(int(x / TERRAIN_STEP), 0, n - 2)
+        (self.ys[i + 1] - self.ys[i]) / (self.xs[i + 1] - self.xs[i])
+    }
+    # Penetration of a point: nil, or {depth, normal}.
+    fn contact(self, p) {
+        let best = nil
+        let h = self.height(p[0])
+        if p[1] < h {
+            let s = self.slope(p[0])
+            let l = sqrt(1.0 + s * s)
+            best = {depth: (h - p[1]) / l, normal: [-s / l, 1.0 / l]}
+        }
+        for b in self.boxes {
+            if p[0] > b[0] and p[0] < b[2] and p[1] > b[1] and p[1] < b[3] {
+                # push out through the nearest side
+                let d = [p[0] - b[0], b[2] - p[0], p[1] - b[1], b[3] - p[1]]
+                let k = 0
+                for j in 1..4 { if d[j] < d[k] { k = j } }
+                let nrm = [[-1.0, 0.0], [1.0, 0.0], [0.0, -1.0], [0.0, 1.0]][k]
+                if best == nil or d[k] > best.depth { best = {depth: d[k], normal: nrm} }
+            }
+        }
+        best
+    }
+    # Distances along a ray to everything it crosses within `len`.
+    fn ray_hits(self, o, d, reach) {
+        let hits = []
+        let x0 = min(o[0], o[0] + d[0] * reach)
+        let x1 = max(o[0], o[0] + d[0] * reach)
+        let i0 = max(0, int(x0 / TERRAIN_STEP) - 1)
+        let i1 = min(len(self.xs) - 2, int(x1 / TERRAIN_STEP) + 1)
+        for i in i0..(i1 + 1) {
+            let t = _seg_hit(o, d, [self.xs[i], self.ys[i]], [self.xs[i + 1], self.ys[i + 1]])
+            if t != nil and t <= reach { hits.push(t) }
+        }
+        for b in self.boxes {
+            if b[2] < x0 or b[0] > x1 { continue }
+            let c = [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]]
+            for j in 0..4 {
+                let t = _seg_hit(o, d, c[j], c[(j + 1) % 4])
+                if t != nil and t <= reach { hits.push(t) }
+            }
+        }
+        hits
+    }
+}
+
+# Distance t >= 0 along the ray o + t d (|d| = 1) to segment a-b, or nil.
+fn _seg_hit(o, d, a, b) {
+    let e = [b[0] - a[0], b[1] - a[1]]
+    let den = d[0] * e[1] - d[1] * e[0]
+    if abs(den) < 1e-12 { return nil }
+    let w = [a[0] - o[0], a[1] - o[1]]
+    let t = (w[0] * e[1] - w[1] * e[0]) / den
+    let u = (w[0] * d[1] - w[1] * d[0]) / den
+    if t >= 0.0 and u >= 0.0 and u <= 1.0 { t } else { nil }
+}
+
+# Gym's terrain generator, step by step (grass, and in hardcore stumps, stairs and pits).
+fn make_terrain(hardcore) {
+    let tr = Terrain()
+    let state = GRASS
+    let velocity = 0.0
+    let y = TERRAIN_HEIGHT
+    let counter = TERRAIN_STARTPAD
+    let oneshot = false
+    let original_y = 0.0
+    let stair_height = 0.0
+    let stair_width = 0
+    let stair_steps = 0
+    for i in 0..TERRAIN_LENGTH {
+        let x = float(i) * TERRAIN_STEP
+        tr.xs.push(x)
+        if state == GRASS and not oneshot {
+            velocity = 0.8 * velocity + 0.01 * _sign(TERRAIN_HEIGHT - y)
+            if i > TERRAIN_STARTPAD { velocity += _rand_between(-1.0, 1.0) / SCALE }
+            y += velocity
+        } elif state == PIT and oneshot {
+            counter = _randint(3, 5)
+            tr.boxes.push([x, y - 4.0 * TERRAIN_STEP, x + TERRAIN_STEP, y])
+            tr.boxes.push([x + TERRAIN_STEP * float(counter), y - 4.0 * TERRAIN_STEP, x + TERRAIN_STEP * float(counter + 1), y])
+            counter += 2
+            original_y = y
+        } elif state == PIT and not oneshot {
+            y = original_y
+            if counter > 1 { y -= 4.0 * TERRAIN_STEP }
+        } elif state == STUMP and oneshot {
+            counter = _randint(1, 3)
+            let s = float(counter) * TERRAIN_STEP
+            tr.boxes.push([x, y, x + s, y + s])
+        } elif state == STAIRS and oneshot {
+            stair_height = if nn::uniform() > 0.5 { 1.0 } else { -1.0 }
+            stair_width = _randint(4, 5)
+            stair_steps = _randint(3, 5)
+            original_y = y
+            for s in 0..stair_steps {
+                let sx0 = x + float(s * stair_width) * TERRAIN_STEP
+                let sx1 = x + float((1 + s) * stair_width) * TERRAIN_STEP
+                let top = y + float(s) * stair_height * TERRAIN_STEP
+                tr.boxes.push([sx0, top - TERRAIN_STEP, sx1, top])
+            }
+            counter = stair_steps * stair_width
+        } elif state == STAIRS and not oneshot {
+            let s = stair_steps * stair_width - counter - int(stair_height)
+            let n = float(s) / float(stair_width)
+            y = original_y + n * stair_height * TERRAIN_STEP
+        }
+        oneshot = false
+        tr.ys.push(y)
+        counter -= 1
+        if counter == 0 {
+            counter = _randint(TERRAIN_GRASS / 2, TERRAIN_GRASS)
+            if state == GRASS and hardcore {
+                state = _randint(1, 4)
+                oneshot = true
+            } else {
+                state = GRASS
+                oneshot = true
+            }
+        }
+    }
+    tr
+}
+
+# ---------------------------------------------------------------- the walker
+
+# Bodies: 0 hull, 1 upper leg A, 2 lower leg A, 3 upper leg B, 4 lower leg B.
+# Coordinates q: x, y, hull angle, hip A, knee A, hip B, knee B (joint angles are relative).
+const HULL_POLY = [[-30.0, 9.0], [6.0, 9.0], [34.0, 1.0], [34.0, -8.0], [-30.0, -8.0]]
+
+struct Walker {
+    version: int = 3
+    hardcore: bool = false
+    max_steps: int = 0
+    obs_dim: int = 24
+    act_dim: int = 4
+    n_actions: int = 0
+    act_space = nil
+    terrain = nil
+    q = []
+    qd = []
+    hull_vs = []
+    hull_c = []
+    mass = []
+    inertia = []
+    contact = [false, false]
+    game_over: bool = false
+    anchors = {}     # where each touching corner first touched, for static friction
+    prev_shaping = nil
+    t: int = 0
+    lidar = []
+    fn init(self) {
+        self.act_space = gym.Box(low: [-1.0, -1.0, -1.0, -1.0], high: [1.0, 1.0, 1.0, 1.0])
+        if self.max_steps == 0 { self.max_steps = if self.hardcore { 2000 } else { 1600 } }
+        self.hull_vs = HULL_POLY.map(|v| [v[0] / SCALE, v[1] / SCALE])
+        let hp = _poly_mass(self.hull_vs)
+        self.hull_c = hp.c
+        let up_m = LEG_W * LEG_H
+        let lo_w = 0.8 * LEG_W
+        let lo_m = lo_w * LEG_H
+        self.mass = [5.0 * hp.area, up_m, lo_m, up_m, lo_m]
+        self.inertia = [5.0 * hp.inertia, up_m * (LEG_W * LEG_W + LEG_H * LEG_H) / 12.0, lo_m * (lo_w * lo_w + LEG_H * LEG_H) / 12.0,
+                        up_m * (LEG_W * LEG_W + LEG_H * LEG_H) / 12.0, lo_m * (lo_w * lo_w + LEG_H * LEG_H) / 12.0]
+    }
+
+    # Absolute angle of each body, and which coordinates turn it.
+    fn _phi(self, b) {
+        let q = self.q
+        if b == 0 { q[2] } elif b == 1 { q[2] + q[3] } elif b == 2 { q[2] + q[3] + q[4] } elif b == 3 { q[2] + q[5] } else { q[2] + q[5] + q[6] }
+    }
+    fn _turns(self, b) {
+        if b == 0 { [2] } elif b == 1 { [2, 3] } elif b == 2 { [2, 3, 4] } elif b == 3 { [2, 5] } else { [2, 5, 6] }
+    }
+    # A point on body b at local offset r (from that body's joint, or the hull origin): its
+    # position, its 2 x 7 Jacobian and its velocity-product acceleration, built segment by segment.
+    fn _point(self, b, r) {
+        let segs = []      # [body, local vector]
+        let hip = [0.0, LEG_DOWN]
+        let down = [0.0, -LEG_H]
+        if b == 0 { segs = [[0, r]] }
+        elif b == 1 or b == 3 { segs = [[0, hip], [b, r]] }
+        else { segs = [[0, hip], [b - 1, down], [b, r]] }
+        let p = [self.q[0], self.q[1]]
+        let J = [[1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0]]
+        let acc = [0.0, 0.0]
+        for sg in segs {
+            let v = _rot(self._phi(sg[0]), sg[1])
+            p[0] += v[0]; p[1] += v[1]
+            let pv = _perp(v)
+            let w = 0.0
+            for j in self._turns(sg[0]) { J[0][j] += pv[0]; J[1][j] += pv[1]; w += self.qd[j] }
+            acc[0] -= w * w * v[0]; acc[1] -= w * w * v[1]
+        }
+        {p: p, J: J, acc: acc}
+    }
+    fn _com_local(self, b) { if b == 0 { self.hull_c } else { [0.0, -LEG_H / 2.0] } }
+
+    fn _corners(self, b) {
+        if b == 0 { return self.hull_vs }
+        let w = if b == 2 or b == 4 { 0.4 * LEG_W } else { LEG_W / 2.0 }
+        [[-w, 0.0], [w, 0.0], [w, -LEG_H], [-w, -LEG_H]]
+    }
+
+    fn _accel(self, tau) {
+        let n = 7
+        let M = range(n).map(|_| [0.0; n])
+        let Q = [0.0; n]
+        for b in 0..5 {
+            let c = self._point(b, self._com_local(b))
+            let m = self.mass[b]
+            let turns = self._turns(b)
+            for i in 0..n {
+                for j in 0..n { M[i][j] += m * (c.J[0][i] * c.J[0][j] + c.J[1][i] * c.J[1][j]) }
+                Q[i] += c.J[0][i] * (-m * c.acc[0]) + c.J[1][i] * (m * GRAVITY - m * c.acc[1])
+            }
+            for i in turns { for j in turns { M[i][j] += self.inertia[b] } }
+        }
+        for j in 0..4 { Q[3 + j] += tau[j] }
+        # ground contact
+        self.contact = [false, false]
+        for b in 0..5 {
+            let corners = self._corners(b)
+            for ci in 0..len(corners) {
+                let key = b * 10 + ci
+                let pt = self._point(b, corners[ci])
+                let c = self.terrain.contact(pt.p)
+                if c == nil { self.anchors.remove(key); continue }
+                if b == 0 { self.game_over = true }
+                if b == 2 { self.contact[0] = true }
+                if b == 4 { self.contact[1] = true }
+                let v = [0.0, 0.0]
+                for j in 0..n { v[0] += pt.J[0][j] * self.qd[j]; v[1] += pt.J[1][j] * self.qd[j] }
+                let nrm = c.normal
+                let vn = v[0] * nrm[0] + v[1] * nrm[1]
+                let fn_ = max(0.0, K_GROUND * c.depth - D_GROUND * vn)
+                let tg = [-nrm[1], nrm[0]]
+                let vt = v[0] * tg[0] + v[1] * tg[1]
+                # static friction: a spring to where the corner first touched, which slides
+                # once it would pull harder than Coulomb's limit
+                let anc = self.anchors.get(key, nil)
+                if anc == nil { anc = pt.p; self.anchors[key] = anc }
+                let stretch = (pt.p[0] - anc[0]) * tg[0] + (pt.p[1] - anc[1]) * tg[1]
+                let lim = FRICTION * fn_
+                let ft = -K_STICK * stretch - D_STICK * vt
+                if abs(ft) > lim {
+                    ft = clamp(ft, -lim, lim)
+                    let back = (abs(stretch) - lim / K_STICK) * _sign(stretch)
+                    if abs(stretch) > lim / K_STICK { self.anchors[key] = [anc[0] + back * tg[0], anc[1] + back * tg[1]] }
+                }
+                let F = [fn_ * nrm[0] + ft * tg[0], fn_ * nrm[1] + ft * tg[1]]
+                for j in 0..n { Q[j] += pt.J[0][j] * F[0] + pt.J[1][j] * F[1] }
+            }
+        }
+        _solve(M, Q, n)
+    }
+
+    fn _joint_torques(self, action) {
+        let tau = [0.0; 4]
+        let lim = [[-0.8, 1.1], [-1.6, -0.1], [-0.8, 1.1], [-1.6, -0.1]]
+        let speed = [SPEED_HIP, SPEED_KNEE, SPEED_HIP, SPEED_KNEE]
+        for j in 0..4 {
+            let a = clamp(action[j], -1.0, 1.0)
+            let w = self.qd[3 + j]
+            let cap = MOTORS_TORQUE * abs(a)
+            let t = clamp(K_MOTOR * (speed[j] * _sign(a) - w), -cap, cap)
+            let ang = self.q[3 + j]
+            if ang < lim[j][0] { t += K_LIMIT * (lim[j][0] - ang) - D_LIMIT * min(0.0, w) }
+            if ang > lim[j][1] { t += K_LIMIT * (lim[j][1] - ang) - D_LIMIT * max(0.0, w) }
+            tau[j] = t
+        }
+        tau
+    }
+
+    fn _lidar(self) {
+        let o = [self.q[0], self.q[1]]
+        let out = []
+        for i in 0..10 {
+            let a = 1.5 * float(i) / 10.0
+            let d = [sin(a), -cos(a)]
+            let hits = self.terrain.ray_hits(o, d, LIDAR_RANGE)
+            let f = 1.0
+            if len(hits) > 0 {
+                let h = hits[0]
+                for t in hits { if self.version >= 3 { h = min(h, t) } else { h = max(h, t) } }
+                f = h / LIDAR_RANGE
+            }
+            out.push(f)
+        }
+        out
+    }
+
+    fn _obs(self) {
+        let q = self.q; let qd = self.qd
+        # the hull's centre-of-mass velocity, as Box2D reports it
+        let c = self._point(0, self.hull_c)
+        let vx = 0.0; let vy = 0.0
+        for j in 0..7 { vx += c.J[0][j] * qd[j]; vy += c.J[1][j] * qd[j] }
+        let s = [q[2], 2.0 * qd[2] / FPS,
+                 0.3 * vx * (VIEWPORT_W / SCALE) / FPS, 0.3 * vy * (VIEWPORT_H / SCALE) / FPS,
+                 q[3], qd[3] / SPEED_HIP, q[4] + 1.0, qd[4] / SPEED_KNEE, if self.contact[0] { 1.0 } else { 0.0 },
+                 q[5], qd[5] / SPEED_HIP, q[6] + 1.0, qd[6] / SPEED_KNEE, if self.contact[1] { 1.0 } else { 0.0 }]
+        self.lidar = self._lidar()
+        s + self.lidar
+    }
+
+    fn reset(self) {
+        self.terrain = make_terrain(self.hardcore)
+        let init_x = TERRAIN_STEP * float(TERRAIN_STARTPAD) / 2.0
+        let init_y = TERRAIN_HEIGHT + 2.0 * LEG_H
+        # Gym starts the legs straight and lets Box2D pull them up out of the ground on the
+        # first step; here they start bent, feet just clear of the ground
+        self.q = [init_x, init_y, 0.0, 0.25, -1.0, -0.25, -0.5]
+        # Gym pushes the hull sideways at random on its first step; give it that impulse
+        let push = _rand_between(-INITIAL_RANDOM, INITIAL_RANDOM)
+        self.qd = [push / FPS / self.mass[0], 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        self.game_over = false
+        self.prev_shaping = nil
+        self.t = 0
+        self.contact = [false, false]
+        self.anchors = {}
+        self.step([0.0, 0.0, 0.0, 0.0]).obs
+    }
+
+    fn step(self, action) {
+        let dt = 1.0 / FPS / float(SUBSTEPS)
+        for k in 0..SUBSTEPS {
+            let tau = self._joint_torques(action)
+            let qdd = self._accel(tau)
+            for j in 0..7 { self.qd[j] += dt * qdd[j] }
+            for j in 0..7 { self.q[j] += dt * self.qd[j] }
+        }
+        self.t += 1
+        let state = self._obs()
+        let x = self.q[0]
+        let shaping = 130.0 * x / SCALE - 5.0 * abs(state[0])
+        let reward = 0.0
+        if self.prev_shaping != nil { reward = shaping - self.prev_shaping }
+        self.prev_shaping = shaping
+        for a in action { reward -= 0.00035 * MOTORS_TORQUE * clamp(abs(a), 0.0, 1.0) }
+        let done = false
+        if self.game_over or x < 0.0 { reward = -100.0; done = true }
+        if x > float(TERRAIN_LENGTH - TERRAIN_GRASS) * TERRAIN_STEP { done = true }
+        {"obs": state, "reward": reward, "done": done, "truncated": not done and self.t >= self.max_steps}
+    }
+}
+
+# Gym's own hand-written walking controller for BipedalWalker, ported line by line: stand on one
+# leg, put the other down, push off, swap.
+struct Heuristic {
+    state: int = 1
+    moving_leg: int = 0
+    supporting_leg: int = 1
+    supporting_knee_angle: float = 0.1
+    fn act(self, s) {
+        let SPEED = 0.29
+        let SUPPORT_KNEE_ANGLE = 0.1
+        let moving_base = 4 + 5 * self.moving_leg
+        let supporting_base = 4 + 5 * self.supporting_leg
+        let hip_targ = [nil, nil]
+        let knee_targ = [nil, nil]
+        let hip_todo = [0.0, 0.0]
+        let knee_todo = [0.0, 0.0]
+        if self.state == 1 {
+            hip_targ[self.moving_leg] = 1.1
+            knee_targ[self.moving_leg] = -0.6
+            self.supporting_knee_angle += 0.03
+            if s[2] > SPEED { self.supporting_knee_angle += 0.03 }
+            self.supporting_knee_angle = min(self.supporting_knee_angle, SUPPORT_KNEE_ANGLE)
+            knee_targ[self.supporting_leg] = self.supporting_knee_angle
+            if s[supporting_base] < 0.10 { self.state = 2 }
+        }
+        if self.state == 2 {
+            hip_targ[self.moving_leg] = 0.1
+            knee_targ[self.moving_leg] = SUPPORT_KNEE_ANGLE
+            knee_targ[self.supporting_leg] = self.supporting_knee_angle
+            if s[moving_base + 4] > 0.0 {
+                self.state = 3
+                self.supporting_knee_angle = min(s[moving_base + 2], SUPPORT_KNEE_ANGLE)
+            }
+        }
+        if self.state == 3 {
+            knee_targ[self.moving_leg] = self.supporting_knee_angle
+            knee_targ[self.supporting_leg] = 1.0
+            if s[supporting_base + 2] > 0.88 or s[2] > 1.2 * SPEED {
+                self.state = 1
+                self.moving_leg = 1 - self.moving_leg
+                self.supporting_leg = 1 - self.moving_leg
+            }
+        }
+        # Python's `if target:` skips nil and 0.0 alike; kept so the port behaves the same
+        if hip_targ[0] != nil and hip_targ[0] != 0.0 { hip_todo[0] = 0.9 * (hip_targ[0] - s[4]) - 0.25 * s[5] }
+        if hip_targ[1] != nil and hip_targ[1] != 0.0 { hip_todo[1] = 0.9 * (hip_targ[1] - s[9]) - 0.25 * s[10] }
+        if knee_targ[0] != nil and knee_targ[0] != 0.0 { knee_todo[0] = 4.0 * (knee_targ[0] - s[6]) - 0.25 * s[7] }
+        if knee_targ[1] != nil and knee_targ[1] != 0.0 { knee_todo[1] = 4.0 * (knee_targ[1] - s[11]) - 0.25 * s[12] }
+        hip_todo[0] -= 0.9 * (0.0 - s[0]) - 1.5 * s[1]     # keep the hull level
+        hip_todo[1] -= 0.9 * (0.0 - s[0]) - 1.5 * s[1]
+        knee_todo[0] -= 15.0 * s[3]                         # damp vertical bouncing
+        knee_todo[1] -= 15.0 * s[3]
+        [hip_todo[0], knee_todo[0], hip_todo[1], knee_todo[1]].map(|v| clamp(0.5 * v, -1.0, 1.0))
+    }
+}

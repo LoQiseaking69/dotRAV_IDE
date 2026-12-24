@@ -1,0 +1,11 @@
+{
+  "name": "Kestrel",
+  "description": "Full-size biped from the 3D Builds CAD model (57.3 kg, RobStride actuators, Jetson AGX Thor): standing balance under shoves with a capture-point controller and gravity compensation.",
+  "model": "../../models/kestrel.xml",
+  "entry": "main.rav",
+  "run_configurations": [
+    {"name": "Kestrel — balance under shoves (sim)", "kind": "cosim", "file": "main.rav", "args": ["15"], "realtime": 1.0},
+    {"name": "Kestrel — Morty's full shoves (sim)", "kind": "cosim", "file": "main.rav", "args": ["15", "strong"], "realtime": 1.0},
+    {"name": "Unit tests", "kind": "test", "file": "tests/kestrel_test.rav"}
+  ]
+}

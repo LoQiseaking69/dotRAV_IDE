@@ -1,0 +1,16 @@
+{
+  "name": "Gym classics in Tulpa",
+  "description": "BipedalWalker v2, v3 and Hardcore on a Tulpa planar physics engine, and CartPole v0 and v1: the same observations, actions and rewards as Gym's, with Gym's walking controller and std/rl agents (DQN, TD3, SAC).",
+  "entry": "walker.rav",
+  "run_configurations": [
+    {"name": "BipedalWalker-v3 — Gym's walking controller", "kind": "run", "file": "walker.rav", "args": ["v3", "3"]},
+    {"name": "BipedalWalker-v2 — Gym's walking controller", "kind": "run", "file": "walker.rav", "args": ["v2", "3"]},
+    {"name": "BipedalWalkerHardcore-v3 — Gym's walking controller", "kind": "run", "file": "walker.rav", "args": ["v3", "hardcore", "3"]},
+    {"name": "Train BipedalWalker-v3 (TD3)", "kind": "run", "file": "train_walker.rav", "args": ["300000"]},
+    {"name": "Train BipedalWalker-v2 (TD3)", "kind": "run", "file": "train_walker.rav", "args": ["300000", "v2"]},
+    {"name": "Train BipedalWalkerHardcore-v3 (SAC)", "kind": "run", "file": "train_walker.rav", "args": ["1000000", "sac", "hardcore"]},
+    {"name": "CartPole-v1 — learn with DQN", "kind": "run", "file": "cartpole.rav", "args": ["50000"]},
+    {"name": "CartPole-v0 — learn with DQN", "kind": "run", "file": "cartpole.rav", "args": ["20000", "v0"]},
+    {"name": "Unit tests", "kind": "test", "file": "tests/gym_test.rav"}
+  ]
+}

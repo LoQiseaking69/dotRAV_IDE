@@ -1,0 +1,1 @@
+{"algo":"dqn","env":"CartPole-v0","seed":1,"steps":20000,"tulpa":"std/rl"}
