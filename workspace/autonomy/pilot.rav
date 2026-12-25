@@ -1,0 +1,80 @@
+# Tulpa Pilot: one joint, set up the way a paid pilot runs.
+#   1. a command in the wrong unit is refused before it can reach the motor
+#   2. a command past the joint's limit is refused, and the reason is written down
+#   3. the joint moves to its target inside its speed and torque limits
+#   4. the emergency stop wins over everything, in one control tick
+# The joint below is simulated. On hardware, `Joint.step` is the only part that changes.
+sim::virtual_time(true)
+
+const LIMIT = 110[deg]            # the knee's mechanical range
+const V_MAX = 90[deg/s]
+const T_MAX = 60[N*m]
+const TICK = 5[ms]
+
+struct Joint {
+    angle: [deg] = 0[deg]
+    speed: [deg/s] = 0[deg/s]
+    target: [deg] = 0[deg]
+    torque: [N*m] = 0[N*m]
+    estop: bool = false
+
+    # The only way to command the joint. Outside the range, or with the stop pressed, it refuses.
+    fn move_to(self, a: [deg])
+        require 0[deg] <= a and a <= LIMIT
+        require not self.estop
+    {
+        self.target = a
+    }
+
+    fn stop(self) { self.estop = true; self.torque = 0[N*m]; self.speed = 0[deg/s] }
+
+    # One control tick: a trapezoid speed profile, and the torque it takes to follow it.
+    fn step(self) {
+        if self.estop { return }
+        let left = self.target - self.angle
+        let want = clamp(left * 6[Hz], -V_MAX, V_MAX)
+        let was = self.speed
+        self.speed = self.speed + clamp(want - self.speed, -3[deg/s], 3[deg/s])
+        self.angle = self.angle + self.speed * TICK
+        let accel = (self.speed - was) / TICK
+        # 0.9 kg m2 of leg, plus holding it up against gravity
+        self.torque = clamp(0.9[N*m*s^2] * accel.in("rad/s^2") * 1[1/s^2] + 32[N*m] * sin(self.angle), -T_MAX, T_MAX)
+    }
+}
+
+fn check(what: str, ok: bool) { print(f"  {if ok { 'pass' } else { 'FAIL' }}  {what}"); ok }
+fn refused(f) { let why = ""; try { f() } catch e { why = str(e).split("\n")[0] }; why }
+
+let knee = Joint()
+let done = []
+print("Tulpa Pilot: knee joint, simulated")
+
+let a = refused(|| knee.move_to(1.2[N*m]))
+done.push(check(f"wrong unit refused: {a}", a != "" and knee.target == 0[deg]))
+let b = refused(|| knee.move_to(140[deg]))
+done.push(check(f"past the limit refused: {b}", b != "" and knee.target == 0[deg]))
+
+knee.move_to(95[deg])
+let top_speed = 0[deg/s]
+let top_torque = 0[N*m]
+let t = 0[ms]
+while abs(knee.target - knee.angle) > 0.5[deg] and t < 5000[ms] {
+    knee.step()
+    top_speed = max(top_speed, abs(knee.speed))
+    top_torque = max(top_torque, abs(knee.torque))
+    t = t + TICK
+}
+done.push(check(f"reached {knee.angle:.1f} in {t.in('ms') / 1000.0:.2f} s", abs(knee.angle - 95[deg]) < 1[deg]))
+done.push(check(f"peak speed {top_speed:.0f}, limit {V_MAX}", top_speed <= V_MAX))
+done.push(check(f"peak torque {top_torque:.0f}, limit {T_MAX}", top_torque <= T_MAX))
+
+knee.move_to(20[deg])
+for i in 0..40 { knee.step() }
+let held = knee.angle
+knee.stop()
+for i in 0..40 { knee.step() }
+done.push(check(f"emergency stop holds at {held:.1f}, torque {knee.torque}", knee.angle == held and knee.torque == 0[N*m]))
+let c = refused(|| knee.move_to(30[deg]))
+done.push(check("no command is accepted until the stop is released", c != ""))
+print(f"{len(done.filter(|x| x))} of {len(done)} checks passed")
+if false in done { exit(1) }

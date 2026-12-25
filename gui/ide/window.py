@@ -640,7 +640,7 @@ class IdeWindow(QMainWindow):
     def _welcome_action(self, key: str) -> None:
         if key == "autonomy":
             self.open_project(str(userdata.workspace() / "autonomy"))
-            self.open_file(str(userdata.workspace() / "autonomy" / "safety.rav"))
+            self.open_file(str(userdata.workspace() / "autonomy" / "pilot.rav"))
         elif key == "firmware_vm":
             self.open_project(str(userdata.workspace() / "firmware_vm"))
             self.open_file(str(userdata.workspace() / "firmware_vm" / "rover.rav"))

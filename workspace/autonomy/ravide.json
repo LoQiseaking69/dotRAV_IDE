@@ -1,12 +1,15 @@
 {
   "name": "Autonomy lab",
-  "description": "Tulpa 3.4 in one folder: goal planning and mission orchestration, Tulpa Link middleware on a simulated lossy network, driver-in-the-loop simulation with emulated chips, and contracts proved for every input.",
-  "entry": "mission.rav",
+  "description": "One robot product from pilot to fleet: a joint with enforced limits, contracts proved for every input, a parts-store pick mission, a SephOS fleet on Tulpa Link, signed fleet records, and a field fault reproduced for LoQi support.",
+  "entry": "pilot.rav",
   "run_configurations": [
-    {"name": "Mission: plan, execute, replan", "kind": "run", "file": "mission.rav"},
-    {"name": "Fleet: Tulpa Link on a lossy network", "kind": "run", "file": "fleet.rav"},
-    {"name": "Rover: physics + emulated chips + real drivers", "kind": "run", "file": "rover_sim.rav"},
-    {"name": "Safety: prove the contracts", "kind": "prove", "file": "safety.rav"},
-    {"name": "Mission as a standalone executable", "kind": "bundle", "file": "mission.rav"}
+    {"name": "Pilot: one joint, unsafe commands refused", "kind": "run", "file": "pilot.rav"},
+    {"name": "Release gate: prove the contracts", "kind": "prove", "file": "safety.rav"},
+    {"name": "Parts store: pick and pack a kit", "kind": "run", "file": "mission.rav"},
+    {"name": "SephOS fleet: Tulpa Link on a lossy network", "kind": "run", "file": "fleet.rav"},
+    {"name": "Fleet records: signed and tamper-evident", "kind": "run", "file": "records.rav"},
+    {"name": "LoQi support: reproduce a sensor fault", "kind": "run", "file": "rover_sim.rav"},
+    {"name": "Pilot as a standalone executable", "kind": "bundle", "file": "pilot.rav"},
+    {"name": "Tests: every program in the lab", "kind": "test", "file": "tests/lab_test.rav"}
   ]
 }

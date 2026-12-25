@@ -2,6 +2,13 @@
 
 ## 2.7.2 (unreleased)
 
+- **Autonomy lab follows one product from pilot to fleet.** Six short programs in place of the generic
+  planning demos: `pilot.rav` (one joint, wrong units and unsafe commands refused, emergency stop),
+  `safety.rav` (the release gate, with a planted bug the prover finds), `mission.rav` (a robot picks and
+  packs a kit in the parts store), `fleet.rav` (SephOS robots on Tulpa Link), `records.rav` (new: signed,
+  tamper-evident fleet records on your own network) and `rover_sim.rav` (a field fault reproduced, ending
+  in the issue record a LoQi support engagement needs). `tests/lab_test.rav` runs them all.
+
 - **LoQi from the Help menu.** **Help ▸ LoQi Workspace & Plans…** explains what LoQi adds (cloud
   Tulpa and SephOS sandboxes, encrypted team spaces, Dev Hub bounties) with its plans (Community
   free, Pro $15/mo, Team $24/member/mo) and HermiTech support (Priority $149/mo,

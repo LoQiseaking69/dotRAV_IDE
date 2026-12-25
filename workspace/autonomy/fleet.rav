@@ -1,7 +1,8 @@
-# Tulpa Link: three nodes on a simulated lossy network, no broker.
-#   rover   publishes its speed and a reliable event stream, serves "stop", owns a parameter
-#   base    watches the rover: a safety envelope on *remote* data, a deadline on telemetry
-#   logger  joins late and still gets the latched map; uses [cm] where the rover uses [m]
+# SephOS fleet: robots and their base station on Tulpa Link, over a network that drops 1 in 5.
+#   rover   a robot: publishes its speed and a reliable event stream, serves "stop"
+#   base    the operator's SephOS machine: stops the rover from afar when it is too fast
+#   logger  joins late and still gets the map; it works in [cm] where the rover uses [m]
+# There is no broker or server to run. Fleet & OEM customers start from this pattern.
 import "std/link"
 
 sim::virtual_time(true)
