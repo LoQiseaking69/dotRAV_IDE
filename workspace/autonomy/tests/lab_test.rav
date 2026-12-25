@@ -3,31 +3,31 @@ let tulpa = proc::env("TULPA", "tulpa")
 let here = if os::is_file("pilot.rav") { "." } else { "workspace/autonomy" }
 fn out_of(f, verb = "run") { let r = proc::run(tulpa, [verb, f"{here}/{f}"]); {code: r.code, text: r.stdout + r.stderr} }
 
-define_test!("the pilot passes every check") {
+define_test!(the_pilot_passes_every_check, {
     let r = out_of("pilot.rav")
-    assert_eq!(r.code, 0)
-    assert!(r.text.contains("7 of 7 checks passed"))
-}
-define_test!("the kit ships after a replan") {
+    assert r.code == 0
+    assert r.text.contains("7 of 7 checks passed")
+})
+define_test!(the_kit_ships_after_a_replan, {
     let r = out_of("mission.rav")
-    assert!(r.text.contains("shipped true"))
-    assert!(r.text.contains("preempted 'shipped'"))
-}
-define_test!("the fleet stops an overspeeding rover and refuses a wrong unit") {
+    assert r.text.contains("shipped true")
+    assert r.text.contains("preempted 'shipped'")
+})
+define_test!(the_fleet_stops_an_overspeeding_rover_and_refuses_a_wrong_unit, {
     let r = out_of("fleet.rav")
-    assert!(r.text.contains("too fast -> stopped"))
-    assert!(r.text.contains("unit mismatch"))
-}
-define_test!("records refuse a third robot, a repeat, an edit and an impossible number") {
+    assert r.text.contains("too fast -> stopped")
+    assert r.text.contains("unit mismatch")
+})
+define_test!(records_refuse_a_third_robot_a_repeat_an_edit_and_an_impossible_number, {
     let r = out_of("records.rav")
-    for want in ["robot-3  refused", "replay:", "bad signature", "refused: cap:", "fingerprint: true"] { assert!(r.text.contains(want)) }
-}
-define_test!("the lost sensor stops the robot, the same way every run") {
+    for want in ["robot-3  refused", "replay:", "bad signature", "refused: cap:", "fingerprint: true"] { assert r.text.contains(want) }
+})
+define_test!(the_lost_sensor_stops_the_robot_the_same_way_every_run, {
     let r = out_of("rover_sim.rav")
-    assert_eq!(r.code, 0)
-    assert!(r.text.contains("motors stopped, no collision"))
-}
-define_test!("the prover finds the planted bug") {
+    assert r.code == 0
+    assert r.text.contains("motors stopped, no collision")
+})
+define_test!(the_prover_finds_the_planted_bug, {
     let r = out_of("safety.rav", "prove")
-    assert!(r.text.contains("9 proved, 1 refuted, 1 unproved"))
-}
+    assert r.text.contains("9 proved, 1 refuted, 1 unproved")
+})
