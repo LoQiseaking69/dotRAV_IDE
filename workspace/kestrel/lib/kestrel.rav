@@ -5,9 +5,11 @@
 # upper-arm yaw and elbows, Dynamixel servos turning and nodding the head and twisting and bending each wrist, six tendon drives in each forearm for the five-finger hands, and an air-driven toe on each foot). Every hinge turns about +x, +y or +z on both sides, so one gain
 # and one sign serve the left and the right joint.
 
-const FOOT_HALF_LEN = 0.13
 const FOOT_HALF_WID = 0.065
-const FOOT_X_OFFSET = 0.04        # sole centre is 4 cm ahead of the ankle
+const SOLE_BACK = -0.09           # rear edge of the sole, from the ankle
+const SOLE_FRONT = 0.17           # tip of the toe, from the ankle
+const HEEL_FRONT = 0.112          # front of the rear sole, where support ends with a toe lifted
+const TOE_LIFTED = -0.09          # rad: a toe bent up further than this, and unloaded, holds nothing
 const CONTACT_N = 5.0             # newtons before a foot counts as loaded
 
 # Joint-space gains [kp N·m/rad, kd N·m·s/rad] by joint family, for a 250 Hz loop.
@@ -43,6 +45,7 @@ struct Body {
     qadr = []
     vadr = []
     limits = []
+    lo_limits = []
     kp = []
     kd = []
     q_ref = []
@@ -57,6 +60,7 @@ struct Body {
             self.qadr.push(a.qposadr)
             self.vadr.push(a.dofadr)
             self.limits.push(a.ctrlrange[1])
+            self.lo_limits.push(a.ctrlrange[0])
             let g = gains(a.name)
             self.kp.push(g[0]); self.kd.push(g[1])
         }
@@ -88,6 +92,12 @@ struct Body {
     }
 }
 
+# Whether a toe is bent up and carries no load, so the sole ends at the rear sole's front.
+fn toe_lifted(body, q, side, f) {
+    for i, n in enumerate(body.names) { if n == side + "_toe" { return q[i] < TOE_LIFTED and f < CONTACT_N } }
+    false
+}
+
 # Everything the balance controller needs from one co-sim observation.
 fn sense(body, o) {
     let q = body.qadr.map(|a| o.qpos[a])
@@ -95,14 +105,19 @@ fn sense(body, o) {
     let att = rpy(o.root_quat)
     let lf = o.bodies.left_foot
     let rf = o.bodies.right_foot
-    let fl = o.contacts.get("left_foot", {force: 0.0}).force
-    let fr = o.contacts.get("right_foot", {force: 0.0}).force
-    let centre = [(lf[0] + rf[0]) / 2 + FOOT_X_OFFSET, (lf[1] + rf[1]) / 2]
+    # the toe soles belong to the toe links, so a foot's load is its own and its toe's
+    let tl = o.contacts.get("left_toe_link", {force: 0.0}).force
+    let tr = o.contacts.get("right_toe_link", {force: 0.0}).force
+    let fl = o.contacts.get("left_foot", {force: 0.0}).force + tl
+    let fr = o.contacts.get("right_foot", {force: 0.0}).force + tr
+    # support reaches the toe tips unless both toes are bent up and carry nothing
+    let front = if toe_lifted(body, q, "left", tl) and toe_lifted(body, q, "right", tr) { HEEL_FRONT } else { SOLE_FRONT }
+    let centre = [(lf[0] + rf[0]) / 2 + (front + SOLE_BACK) / 2, (lf[1] + rf[1]) / 2]
     let z = max(0.3, o.com[2])
     let w = sqrt(9.81 / z)
     let xi = [o.com[0] + o.com_vel[0] / w, o.com[1] + o.com_vel[1] / w]
     # distance from the capture point to the nearest edge of the support box (negative: outside)
-    let half_x = FOOT_HALF_LEN
+    let half_x = (front - SOLE_BACK) / 2
     let half_y = abs(lf[1] - rf[1]) / 2 + FOOT_HALF_WID
     let margin = min(half_x - abs(xi[0] - centre[0]), half_y - abs(xi[1] - centre[1]))
     {t: o.time, q: q, dq: dq, roll: att[0], pitch: att[1], com: o.com, xi: xi, centre: centre,
@@ -135,7 +150,7 @@ struct Balance {
         for i in 0..body.n() {
             let t = self.stiffness * (body.kp[i] * (body.q_ref[i] + off[i] - s.q[i]) - body.kd[i] * s.dq[i])
             t += self.stiffness * bias[body.vadr[i]]
-            out.push(clamp(t, -body.limits[i], body.limits[i]))
+            out.push(clamp(t, body.lo_limits[i], body.limits[i]))
         }
         out
     }
