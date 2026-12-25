@@ -6,6 +6,8 @@
   shield, back shell, torso side shells, front and back hip bands, hip caps, thigh, shin and calf shells,
   upper-arm and forearm sleeves); the pelvis, hip yaw, thigh, shin, torso, head, upper-arm and forearm
   bodies were recomputed from those parts (ankle cranks and rods lumped into the shin).
+  Stand pose: the waist leans 0.03 rad (1.7 degrees) forward, which puts the centre of mass back over
+  the middle of the feet now that the back shell and front collarbones carry the torso's mass further back.
   Printed in pieces that fit a 220 x 220 x 250 mm bed; the torso's and feet's joint bands and screws
   add 0.47 kg, added here to those bodies with their inertia scaled to match (an estimate).
   Every body's mass, centre and inertia come from the CAD parts it carries (restyled shells and the air
@@ -616,6 +618,6 @@
     <force name="right_hand_force" site="right_wrist_site"/>
   </sensor>
   <keyframe>
-    <key name="stand" qpos="0 0 0.9771 1 0 0 0 0 0 -0.25 0.5 -0.25 0 0 0 0 -0.25 0.5 -0.25 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0"/>
+    <key name="stand" qpos="0 0 0.9771 1 0 0 0 0 0 -0.25 0.5 -0.25 0 0 0 0 -0.25 0.5 -0.25 0 0 0.03 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0"/>
   </keyframe>
 </mujoco>
