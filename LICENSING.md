@@ -1,14 +1,14 @@
 # Licensing
 
 .RAV IDE (formerly HermiSim) 2.3.0 and later are licensed under the [Business Source License 1.1](LICENSE)
-(SPDX: `BUSL-1.1`). The licensor is HermiTech LLC.
+(SPDX: `BUSL-1.1`). The licensor is HermiTech Holdings LLC.
 
 | You want to | Allowed? |
 |---|---|
 | Read, build, modify and redistribute the source | Yes |
 | Evaluate, develop, test and simulate (any non-production use), including inside a company | Yes |
 | Use it in production for personal projects, education or academic research | Yes (Additional Use Grant) |
-| Use it in production commercially | With a commercial license from HermiTech LLC |
+| Use it in production commercially | With a commercial license from HermiTech Holdings LLC |
 
 **Change Date.** Four years after a version is published, that version becomes available
 under the Apache License 2.0. Each version has its own date.
@@ -34,7 +34,7 @@ $1,000 to $10,000 and 5% above. Card processing (2.9% + 30¢ by default) is pass
 .RAV IDE inside your own product; that needs a commercial license.
 
 **Getting a license.** Request a quote at https://hermi-tech-web.vercel.app/pages/marketplace/#licensing
-or contact HermiTech LLC through https://github.com/LoQiseaking69/dotRAV_IDE.
+or contact HermiTech Holdings LLC through https://github.com/LoQiseaking69/dotRAV_IDE.
 
 **Third-party components.** .RAV IDE's interface is built on Qt for Python (**PySide6**) under the
 GNU LGPL v3, which permits commercial, closed-source distribution. It does not use PyQt. The

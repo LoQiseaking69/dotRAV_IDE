@@ -187,4 +187,4 @@ QT_QPA_PLATFORM=offscreen MUJOCO_GL=egl python tools/ide_smoke.py screens/   # I
 
 ## License
 
-Business Source License 1.1 from version 2.3.0: free for development, evaluation, education, research and personal projects; commercial production use needs a license from HermiTech LLC; each version becomes Apache-2.0 four years after its release. See [LICENSING.md](LICENSING.md) and [LICENSE](LICENSE). Versions up to 2.2.0 remain BSD 3-Clause.
+Business Source License 1.1 from version 2.3.0: free for development, evaluation, education, research and personal projects; commercial production use needs a license from HermiTech Holdings LLC; each version becomes Apache-2.0 four years after its release. See [LICENSING.md](LICENSING.md) and [LICENSE](LICENSE). Versions up to 2.2.0 remain BSD 3-Clause.
