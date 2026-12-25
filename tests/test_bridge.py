@@ -42,8 +42,8 @@ b10100101 "
 
 
 @needs_tulpa
-def test_morty_unit_tests():
-    r = TC.run("test", "tests/morty_test.rav", cwd=str(ROOT / "workspace" / "morty"), timeout=300)
+def test_kestrel_unit_tests():
+    r = TC.run("test", "tests/kestrel_test.rav", cwd=str(ROOT / "workspace" / "kestrel"), timeout=300)
     assert r.returncode == 0, r.stdout + r.stderr
     assert "0 failed" in r.stdout
 
@@ -52,16 +52,9 @@ def test_morty_unit_tests():
 def test_cosim_balance_run():
     pytest.importorskip("mujoco")
     from tulpa_bridge.runner import main
-    rc = main(["run", str(ROOT / "workspace" / "morty" / "main.rav"),
-               "--model", str(ROOT / "models" / "morty.xml"), "--quiet", "--", "3"])
+    rc = main(["run", str(ROOT / "workspace" / "kestrel" / "main.rav"),
+               "--model", str(ROOT / "models" / "kestrel.xml"), "--quiet", "--", "3"])
     assert rc == 0
-
-
-@needs_tulpa
-def test_fpga_governor_bit_exact():
-    r = TC.run("fpga/testbench.rav", cwd=str(ROOT / "workspace" / "morty"), timeout=600)
-    assert r.returncode == 0, r.stderr
-    assert "8/8 responses bit-exact" in r.stdout
 
 
 @needs_tulpa

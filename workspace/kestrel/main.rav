@@ -3,7 +3,7 @@
 # Run from .RAV IDE (Run ▸ Run in Simulator, model models/kestrel.xml) or headless:
 #     python -m tulpa_bridge run workspace/kestrel/main.rav --model models/kestrel.xml -- 15 [strong]
 #   15       seconds of simulated time
-#   strong   Morty's full-size shoves (90, 130, 100 N); the default is 70% of them
+#   strong   full-size shoves (90, 130, 100 N); the default is 70% of them
 #
 # 250 Hz control (physics at 500 Hz): sense → capture point → joint PD + gravity compensation.
 # The five-finger hands close into a grasp at 9 s and open again at 12 s.

@@ -500,7 +500,7 @@ def test_packages_view_in_the_ide_window(qtbot, tmp_path, monkeypatch):
     monkeypatch.delenv("TULPA_AI_API_KEY", raising=False)
     from gui.ide.window import IdeWindow
     root = Path(__file__).resolve().parents[1]
-    w = IdeWindow(project=str(root / "workspace" / "morty"))
+    w = IdeWindow(project=str(root / "workspace" / "kestrel"))
     qtbot.addWidget(w)
     w.show()
     qtbot.waitExposed(w)

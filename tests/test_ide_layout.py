@@ -16,7 +16,7 @@ def window(qtbot, tmp_path, monkeypatch):
         QSettings.setPath(fmt, QSettings.UserScope, str(tmp_path))
     monkeypatch.delenv("TULPA_AI_API_KEY", raising=False)
     from gui.ide.window import IdeWindow
-    w = IdeWindow(project=str(ROOT / "workspace" / "morty"))
+    w = IdeWindow(project=str(ROOT / "workspace" / "kestrel"))
     qtbot.addWidget(w)
     w.resize(1500, 900)
     w.show()
@@ -59,7 +59,7 @@ def test_toggles_and_layout_persist(window, qtbot, tmp_path):
     window.toggle_ai()
     window._save_layout()
     from gui.ide.window import IdeWindow
-    w2 = IdeWindow(project=str(ROOT / "workspace" / "morty"))
+    w2 = IdeWindow(project=str(ROOT / "workspace" / "kestrel"))
     qtbot.addWidget(w2)
     w2.show()
     qtbot.waitExposed(w2)

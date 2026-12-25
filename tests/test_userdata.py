@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 _PROBE = (
     "import sys; sys.frozen = True; sys.path.insert(0, {root!r}); "
     "from gui.ide import userdata; m = userdata.models(); w = userdata.workspace(); "
-    "assert (m / 'morty.xml').is_file(), 'morty.xml missing'; assert w.is_dir(), 'workspace missing'"
+    "assert (m / 'kestrel.xml').is_file(), 'kestrel.xml missing'; assert w.is_dir(), 'workspace missing'"
 )
 
 
@@ -36,3 +36,28 @@ def test_two_copies_started_together(tmp_path):
             assert p.returncode == 0, err
         left = sorted(p.name for p in (tmp_path / f"home{round_}").iterdir())
         assert left == ["models", "workspace"], left  # no temporary copies left behind
+
+
+def test_shipped_models_update_without_losing_user_edits(tmp_path):
+    from gui.ide.userdata import refresh_shipped_models
+    src, dst = tmp_path / "shipped", tmp_path / "user"
+    (src / "meshes" / "k").mkdir(parents=True)
+    dst.mkdir()
+    (src / "k.xml").write_text("new")
+    (src / "meshes" / "k" / "a.stl").write_text("mesh")
+    (dst / "k.xml").write_text("copied out by an older version")
+    (dst / "mine.xml").write_text("the user's own model")
+    refresh_shipped_models(src, dst)
+    assert (dst / "k.xml").read_text() == "new"
+    assert (dst / ".ravide-backup" / "k.xml").read_text() == "copied out by an older version"
+    assert (dst / "meshes" / "k" / "a.stl").is_file()
+    assert (dst / "mine.xml").read_text() == "the user's own model"
+    # an untouched copy follows the next update; an edited one is kept aside first
+    (src / "k.xml").write_text("newer")
+    refresh_shipped_models(src, dst)
+    assert (dst / "k.xml").read_text() == "newer"
+    (src / "k.xml").write_text("newest")
+    (dst / "k.xml").write_text("edited by the user")
+    refresh_shipped_models(src, dst)
+    assert (dst / "k.xml").read_text() == "newest"
+    assert (dst / ".ravide-backup" / "k.xml").read_text() == "edited by the user"
