@@ -22,7 +22,7 @@ published unsigned.
     verifiable history.
   - Validate as an **individual**: it needs a government ID plus Microsoft Authenticator (Entra
     Verified ID). The certificate's publisher name becomes your legal name. An organization
-    identity only makes sense once HermiTech LLC qualifies.
+    identity only makes sense once HermiTech Holdings LLC qualifies.
 - **Basic plan:** US$9.99/month for 5,000 signatures. A release uses 5 signatures.
 - **Billing:** starts when the Artifact Signing *account* is created.
 

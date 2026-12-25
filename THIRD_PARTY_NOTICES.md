@@ -1,6 +1,6 @@
 # Third-party notices
 
-.RAV IDE is © HermiTech LLC and licensed under the Business Source License 1.1 (see `LICENSE`
+.RAV IDE is © HermiTech Holdings LLC and licensed under the Business Source License 1.1 (see `LICENSE`
 and `LICENSING.md`). It is built on the open-source components below, each under its own
 license. Their license terms apply to those components only, not to .RAV IDE itself.
 
@@ -26,7 +26,7 @@ How .RAV IDE meets the LGPL v3:
   you may reverse-engineer .RAV IDE to the extent needed to debug such changes.
 * **Source code.** The complete source of the exact Qt and PySide6 versions shipped is available
   at the links above. On request, for at least three years after we ship a given version,
-  HermiTech LLC will also provide that source for no more than the cost of distribution. Contact
+  HermiTech Holdings LLC will also provide that source for no more than the cost of distribution. Contact
   us through https://github.com/LoQiseaking69.
 * **Only LGPL modules.** The installer contains only Qt modules available under the LGPL. The build
   rejects Qt modules that are available only under the GPL or a commercial license (for example Qt
@@ -50,7 +50,7 @@ https://doc.qt.io/qt-6/licenses-used-in-qt.html.
 | PyYAML | MIT |
 | CPython runtime | Python Software Foundation License v2 |
 | PyInstaller bootloader | GPL v2 with the PyInstaller bootloader exception, which allows distributing bundled applications under any license |
-| Tulpa toolchain | Business Source License 1.1, © HermiTech LLC |
+| Tulpa toolchain | Business Source License 1.1, © HermiTech Holdings LLC |
 
 The full license texts are in the installation's `licenses/` folder and in each package's
 `*.dist-info` metadata inside `_internal/`.
