@@ -156,3 +156,42 @@ struct Balance {
     }
     fn limp(self, body, s) { range(body.n()).map(|i| -0.5 * body.kd[i] * s.dq[i]) }
 }
+
+# ---- walking: the pilot's side of Tulpa-vane's walking controller -------------------------------
+
+const MODES = ["standing", "shifting", "walking", "bracing", "down"]
+
+# A push of `n` newtons that shoves him forward, back, left or right as he faces.
+fn shove(n, way, yaw = 0.0) {
+    let d = {forward: [1.0, 0.0], back: [-1.0, 0.0], left: [0.0, 1.0], right: [0.0, -1.0]}[way]
+    [n * (d[0] * cos(yaw) - d[1] * sin(yaw)), n * (d[0] * sin(yaw) + d[1] * cos(yaw)), 0.0]
+}
+
+# The controller's 16 status numbers, by name.
+fn status(v) {
+    {mode: MODES[int(v[0])], steps: int(v[1]), recoveries: int(v[2]), falls: int(v[3]),
+     miss: sqrt(v[4] * v[4] + v[5] * v[5]), brace: v[6], speed: v[7], side_speed: v[8],
+     load_left: v[9], load_right: v[10], pitch: v[11], roll: v[12], yaw: v[13], peak: v[14]}
+}
+
+# Tells the controller where to go: forward and sideways in m/s, turn in rad/s. It keeps the
+# robot balanced whatever it is told; zero means stop and stand.
+struct Pilot {
+    sim
+    yaw = 0.0
+    recoveries = 0
+    last = nil
+    fn walk(self, forward, left = 0.0, turn = 0.0) {
+        let want = [forward, left, turn]
+        if want == self.last { return }
+        self.last = want
+        let go = if forward == 0.0 and left == 0.0 and turn == 0.0 { 0 } else { 1 }
+        self.sim.call("walk", {on: 1, go: go, v: [forward, left], turn: turn})
+    }
+    fn look(self) {
+        let s = status(self.sim.call("walk"))
+        self.yaw = s.yaw
+        self.recoveries = s.recoveries
+        s
+    }
+}

@@ -1,92 +1,79 @@
-# KESTREL: full-size biped from the 3D Builds CAD model, standing balance under shoves.
+# KESTREL walks, and keeps his balance while he is shoved.
 #
-# Run from .RAV IDE (Run ▸ Run in Simulator, model models/kestrel.xml) or headless:
-#     python -m tulpa_bridge run workspace/kestrel/main.rav --model models/kestrel.xml -- 15 [strong]
-#   15       seconds of simulated time
-#   strong   full-size shoves (90, 130, 100 N); the default is 70% of them
+# Run from Tulpa Field (Library ▸ Kestrel) or .RAV IDE, or tap Push in the Sim tab while it runs.
+#   main.rav [seconds] [speed] [hard]
+#   30       seconds of simulated time
+#   0.3      walking speed in m/s (up to 0.45; 0 steps in place)
+#   hard     ends with a shove no step can save: he braces, and catches the fall on his hands
 #
-# 250 Hz control (physics at 500 Hz): sense → capture point → joint PD + gravity compensation.
-# The five-finger hands close into a grasp at 9 s and open again at 12 s.
-# This controller only stands; stepping to catch a larger shove is the next controller.
+# This program is the pilot: it says where to walk and does the shoving. The walking controller
+# itself runs 250 times a second inside Tulpa-vane, HermiTech's physics engine. It is Tulpa too,
+# compiled to native code (src/biped.rav in the Tulpa-vane repository). Every tick it picks where
+# and when the swinging foot should land, so a shove in mid-stride changes the step in the air.
 
 import "lib/kestrel"
 
-const DT = 0.004
-const SUBSTEPS = 2
-let duration = if len(ARGS) > 0 { float(ARGS[0]) } else { 15.0 }
+let duration = if len(ARGS) > 0 { float(ARGS[0]) } else { 30.0 }
+let speed = if len(ARGS) > 1 and ARGS[1] != "hard" { float(ARGS[1]) } else { 0.3 }
+let hard = "hard" in ARGS
 
 let sim = cosim::connect()
 let info = sim.info()
-let body = kestrel.Body(info: info)
-let ctl = kestrel.Balance()
-
+if "walk" not in sim.call("capabilities") {
+    error("this simulator has no walking controller: run Kestrel on Tulpa-vane, or run stand.rav")
+}
 let o = sim.reset("stand")
-body.capture_reference(o)
-let s = kestrel.sense(body, o)
-print(f"KESTREL online: {body.n()} actuators, {len(info.sensors)} sensors, {info.total_mass:.1f} kg")
+print(f"KESTREL online: {len(info.actuators)} actuators, {info.total_mass:.1f} kg, walking at {speed} m/s")
 
-# Hands: close both five-finger hands from 9 s to 10.5 s, then open them from 12 s to 13.5 s.
-fn grip_at(t) {
-    if t < 9.0 { return 0.0 }
-    if t < 10.5 { return (t - 9.0) / 1.5 }
-    if t < 12.0 { return 1.0 }
-    if t < 13.5 { return 1.0 - (t - 12.0) / 1.5 }
-    0.0
-}
-let has_hands = body.names.contains("left_index")
+# Shoves on the chest: [time s, force N, direction it pushes him, duration s]
+let shoves = [[4.0, 100.0, "forward", 0.2], [7.0, 120.0, "left", 0.2], [10.0, 120.0, "right", 0.2],
+              [13.0, 110.0, "back", 0.2], [16.0, 150.0, "left", 0.2], [19.0, 30.0, "right", 2.5]]
+if hard { shoves.push([24.0, 420.0, "forward", 0.25]) }
 
-# Shoves on the pelvis: [time s, force N (x, y, z), duration s]
-let pushes = [[2.0, [63.0, 0.0, 0.0], 0.2], [4.5, [0.0, -91.0, 0.0], 0.2], [7.0, [-56.0, 42.0, 0.0], 0.2]]
-if "strong" in ARGS {
-    pushes = [[2.0, [90.0, 0.0, 0.0], 0.2], [4.5, [0.0, -130.0, 0.0], 0.2], [7.0, [-80.0, 60.0, 0.0], 0.2]]
-}
-let active_push = nil
-let falls = 0
-let fallen_at = nil
-let min_margin = 1.0
-let sim_elapsed = 0.0
+const FRAME = 10                 # physics steps between looks: 50 a second
+let pilot = kestrel.Pilot(sim: sim)
+pilot.walk(0.0)
+let active = nil
+let fell_at = nil
+let worst = 0.0
 let t_wall = millis()
-for k in 0..int(duration / DT) {
-    s = kestrel.sense(body, o)
-    let tt = sim_elapsed + s.t
-    for p in pushes {
-        if abs(tt - p[0]) < DT / 2 {
-            sim.apply_force("pelvis", p[1]); active_push = s.t + p[2]
-            print(f"t={tt:5.2f}s  push {p[1]} N")
+let x0 = o.root_pos[0]
+while o.time < duration {
+    let t = o.time
+    for s in shoves {
+        if active == nil and t >= s[0] and t < s[0] + s[3] {
+            active = s
+            sim.apply_force("torso", kestrel.shove(s[1], s[2], pilot.yaw))
+            print(f"t={t:5.2f}s  shove {s[1]:.0f} N {s[2]} for {s[3]} s")
         }
     }
-    if active_push != nil and s.t >= active_push { sim.apply_force("pelvis", [0.0, 0.0, 0.0]); active_push = nil }
-
-    if s.fallen and fallen_at == nil {
-        falls += 1; fallen_at = s.t
-        print(f"t={tt:5.2f}s  FALL (margin {s.margin * 100:.1f} cm)")
-        tlm::event("fall", {t: tt})
+    if active != nil and t >= active[0] + active[3] {
+        sim.apply_force("torso", [0.0, 0.0, 0.0])
+        active = nil
     }
-    if fallen_at != nil and s.t - fallen_at > 1.0 {
-        sim_elapsed += s.t
-        o = sim.reset("stand"); fallen_at = nil
-        continue
+    # stand for a second, walk, and stop in the last three seconds
+    pilot.walk(if t > 1.0 and t < duration - 3.0 { speed } else { 0.0 })
+    o = sim.step(nil, FRAME)
+    let was = pilot.recoveries
+    let st = pilot.look()
+    if pilot.recoveries > was { print(f"t={o.time:5.2f}s  braces and steps (balance point {st.miss * 100:.0f} cm out)") }
+    if st.mode == "bracing" and fell_at == nil {
+        fell_at = o.time
+        print(f"t={o.time:5.2f}s  past saving: arms out, knees soft")
+        tlm::event("brace", {t: o.time})
     }
-    if has_hands {
-        let g = grip_at(tt)
-        body.set_grip(g)
-        if abs(tt - 10.5) < DT / 2 { print(f"t={tt:5.2f}s  hands closed") }
-        if abs(tt - 13.5) < DT / 2 { print(f"t={tt:5.2f}s  hands open") }
+    if fell_at != nil and st.mode == "standing" {
+        print(f"t={o.time:5.2f}s  lifted back onto his feet")
+        fell_at = nil
     }
-    let cmd = if fallen_at != nil { ctl.limp(body, s) } else { ctl.torques(body, s, sim.call("get", {field: "qfrc_bias"})) }
-    o = sim.step(cmd, SUBSTEPS)
-
-    min_margin = min(min_margin, s.margin)
-    if k % 10 == 0 {
-        tlm::plot("com_z", s.com[2], tt)
-        tlm::plot("cp_margin", s.margin, tt)
-        tlm::plot("pitch_deg", degrees(s.pitch), tt)
-        tlm::plot("roll_deg", degrees(s.roll), tt)
-    }
-    if k % 250 == 0 { tlm::status(f"t={tt:.1f}s  margin={s.margin * 100:.1f} cm") }
+    worst = max(worst, st.miss)
+    tlm::plot("speed_m_s", st.speed, o.time)
+    tlm::plot("capture_error_cm", st.miss * 100, o.time)
+    tlm::plot("pitch_deg", degrees(st.pitch), o.time)
+    tlm::plot("roll_deg", degrees(st.roll), o.time)
 }
+let st = pilot.look()
 let wall = (millis() - t_wall) / 1000.0
-sim_elapsed += s.t
-print(f"\nsimulated {sim_elapsed:.2f} s in {wall:.2f} s wall ({sim_elapsed / wall:.1f}× real time)")
-print(f"falls: {falls}   worst capture-point margin: {min_margin * 100:.1f} cm")
+print(f"\nwalked {o.root_pos[0] - x0:.2f} m in {st.steps} steps, {o.time:.1f} s simulated in {wall:.1f} s ({o.time / wall:.1f}x real time)")
+print(f"shoves recovered: {st.recoveries}   falls: {st.falls}   worst balance error: {worst * 100:.0f} cm   hardest footfall: {st.peak:.0f} N")
 sim.close()

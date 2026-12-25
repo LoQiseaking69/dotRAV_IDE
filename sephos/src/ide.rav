@@ -631,7 +631,9 @@ struct Ide {
         ed.panel_lines = ["$ tulpa " + " ".join(argv.map(|a| pretty_path(a)))]
         sim_stop(self.sim)
         self.sim = nil
-        let env = {"TULPA_TELEMETRY": "1"}
+        # TULPA_TELEMETRY stays unset until this IDE has a telemetry view: its lines would bury the
+        # program's own output in the console
+        let env = {}
         if c.kind == "cosim" {
             let vane = if self.vane != "" { self.vane } else { vane_exe(ed.tulpa_exe(), self.src_dir) }
             let model = c.get("model", nil)
