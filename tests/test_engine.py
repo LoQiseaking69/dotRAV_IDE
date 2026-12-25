@@ -24,12 +24,13 @@ def test_models_load_and_step(model):
 def test_kestrel_shape():
     e = PhysicsEngine()
     e.load_model_from_path(str(ROOT / "models" / "kestrel.xml"))
-    assert e.model.nu == 35          # 12 leg, 2 toe, waist, 8 arm and 12 finger actuators
+    assert e.model.nu == 37          # 12 leg, 2 toe, waist, 2 shrug, 8 arm and 12 finger actuators
     names = [e.model.actuator(i).name for i in range(e.model.nu)]
     for side in ("left", "right"):
         for f in ("index", "middle", "ring", "little", "thumb", "thumb_swing"):
             assert f"{side}_{f}_motor" in names
         assert f"{side}_toe_motor" in names
+        assert f"{side}_shrug_motor" in names
 
 
 def test_morty_shape():

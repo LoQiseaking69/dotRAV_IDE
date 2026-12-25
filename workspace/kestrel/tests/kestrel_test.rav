@@ -3,6 +3,11 @@
 
 import "../lib/kestrel"
 
+define_test!(shrugs_get_gains_between_the_arms_and_the_legs, {
+    let g = kestrel.gains("left_shrug_motor")[0]
+    assert g > kestrel.gains("left_shoulder_y_motor")[0] and g < kestrel.gains("left_knee_motor")[0]
+})
+
 define_test!(light_arm_joints_get_low_gains, {
     assert kestrel.gains("left_elbow_motor")[0] < kestrel.gains("left_shoulder_y_motor")[0]
     assert kestrel.gains("left_knee_motor")[0] == 400.0
