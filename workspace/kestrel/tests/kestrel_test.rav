@@ -94,3 +94,16 @@ define_test!(foot_loads_include_the_toes_and_lifted_toes_shorten_the_support, {
     assert abs(up.centre[0] - (0.112 - 0.09) / 2) < 1e-9
     assert up.margin < flat.margin
 })
+
+define_test!(shoves_follow_the_way_he_faces, {
+    let f = kestrel.shove(100.0, "forward")
+    assert abs(f[0] - 100.0) < 1e-9 and abs(f[1]) < 1e-9
+    let turned = kestrel.shove(100.0, "left", PI / 2)
+    assert abs(turned[0] + 100.0) < 1e-9 and abs(turned[1]) < 1e-9
+})
+
+define_test!(status_names_the_controller_s_numbers, {
+    let s = kestrel.status([2.0, 14.0, 3.0, 0.0, 0.03, 0.04, 0.5, 0.3, 0.0, 700.0, 10.0, 0.05, -0.02, 0.1, 1500.0, 1.0])
+    assert s.mode == "walking" and s.steps == 14 and s.recoveries == 3 and s.falls == 0
+    assert abs(s.miss - 0.05) < 1e-12
+})

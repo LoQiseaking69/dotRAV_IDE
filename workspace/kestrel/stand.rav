@@ -1,0 +1,94 @@
+# KESTREL standing: joint-by-joint balance written out in Tulpa, and the five-finger grasp.
+# main.rav is the walking robot; this one shows a whole controller in one short file.
+#
+# Run from .RAV IDE (Run ▸ Run in Simulator, model models/kestrel.xml) or headless:
+#     python -m tulpa_bridge run workspace/kestrel/stand.rav --model models/kestrel.xml -- 15 [strong]
+# In Tulpa Field: open the Sim tab to watch it in 3D; args 15 strong give full-size shoves.
+#   15       seconds of simulated time
+#   strong   full-size shoves (90, 130, 100 N); the default is 70% of them
+#
+# 250 Hz control (physics at 500 Hz): sense → capture point → joint PD + gravity compensation.
+# The five-finger hands close into a grasp at 9 s and open again at 12 s.
+# This controller only stands. Kestrel walks and steps out of shoves in main.rav.
+
+import "lib/kestrel"
+
+const DT = 0.004
+const SUBSTEPS = 2
+let duration = if len(ARGS) > 0 { float(ARGS[0]) } else { 15.0 }
+
+let sim = cosim::connect()
+let info = sim.info()
+let body = kestrel.Body(info: info)
+let ctl = kestrel.Balance()
+
+let o = sim.reset("stand")
+body.capture_reference(o)
+let s = kestrel.sense(body, o)
+print(f"KESTREL online: {body.n()} actuators, {len(info.sensors)} sensors, {info.total_mass:.1f} kg")
+
+# Hands: close both five-finger hands from 9 s to 10.5 s, then open them from 12 s to 13.5 s.
+fn grip_at(t) {
+    if t < 9.0 { return 0.0 }
+    if t < 10.5 { return (t - 9.0) / 1.5 }
+    if t < 12.0 { return 1.0 }
+    if t < 13.5 { return 1.0 - (t - 12.0) / 1.5 }
+    0.0
+}
+let has_hands = body.names.contains("left_index")
+
+# Shoves on the pelvis: [time s, force N (x, y, z), duration s]
+let pushes = [[2.0, [63.0, 0.0, 0.0], 0.2], [4.5, [0.0, -91.0, 0.0], 0.2], [7.0, [-56.0, 42.0, 0.0], 0.2]]
+if "strong" in ARGS {
+    pushes = [[2.0, [90.0, 0.0, 0.0], 0.2], [4.5, [0.0, -130.0, 0.0], 0.2], [7.0, [-80.0, 60.0, 0.0], 0.2]]
+}
+let active_push = nil
+let falls = 0
+let fallen_at = nil
+let min_margin = 1.0
+let sim_elapsed = 0.0
+let t_wall = millis()
+for k in 0..int(duration / DT) {
+    s = kestrel.sense(body, o)
+    let tt = sim_elapsed + s.t
+    for p in pushes {
+        if abs(tt - p[0]) < DT / 2 {
+            sim.apply_force("pelvis", p[1]); active_push = s.t + p[2]
+            print(f"t={tt:5.2f}s  push {p[1]} N")
+        }
+    }
+    if active_push != nil and s.t >= active_push { sim.apply_force("pelvis", [0.0, 0.0, 0.0]); active_push = nil }
+
+    if s.fallen and fallen_at == nil {
+        falls += 1; fallen_at = s.t
+        print(f"t={tt:5.2f}s  FALL (margin {s.margin * 100:.1f} cm)")
+        tlm::event("fall", {t: tt})
+    }
+    if fallen_at != nil and s.t - fallen_at > 1.0 {
+        sim_elapsed += s.t
+        o = sim.reset("stand"); fallen_at = nil
+        continue
+    }
+    if has_hands {
+        let g = grip_at(tt)
+        body.set_grip(g)
+        if abs(tt - 10.5) < DT / 2 { print(f"t={tt:5.2f}s  hands closed") }
+        if abs(tt - 13.5) < DT / 2 { print(f"t={tt:5.2f}s  hands open") }
+    }
+    let cmd = if fallen_at != nil { ctl.limp(body, s) } else { ctl.torques(body, s, sim.call("get", {field: "qfrc_bias"})) }
+    o = sim.step(cmd, SUBSTEPS)
+
+    min_margin = min(min_margin, s.margin)
+    if k % 10 == 0 {
+        tlm::plot("com_z", s.com[2], tt)
+        tlm::plot("cp_margin", s.margin, tt)
+        tlm::plot("pitch_deg", degrees(s.pitch), tt)
+        tlm::plot("roll_deg", degrees(s.roll), tt)
+    }
+    if k % 250 == 0 { tlm::status(f"t={tt:.1f}s  margin={s.margin * 100:.1f} cm") }
+}
+let wall = (millis() - t_wall) / 1000.0
+sim_elapsed += s.t
+print(f"\nsimulated {sim_elapsed:.2f} s in {wall:.2f} s wall ({sim_elapsed / wall:.1f}× real time)")
+print(f"falls: {falls}   worst capture-point margin: {min_margin * 100:.1f} cm")
+sim.close()

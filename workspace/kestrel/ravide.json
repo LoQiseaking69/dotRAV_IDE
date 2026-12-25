@@ -1,11 +1,42 @@
 {
   "name": "Kestrel",
-  "description": "Full-size biped from the 3D Builds CAD model (67.2 kg, RobStride actuators, Jetson AGX Thor, five-finger hands, air-driven toes): standing balance under shoves with a capture-point controller and gravity compensation, and a two-hand grasp.",
+  "description": "Full-size biped from the 3D Builds CAD model (73.1 kg, RobStride actuators, Jetson AGX Thor, five-finger hands, air-driven toes). He walks, steps out of shoves in mid-stride, and braces to catch the falls no step can save.",
   "model": "../../models/kestrel.xml",
   "entry": "main.rav",
   "run_configurations": [
-    {"name": "Kestrel — balance under shoves (sim)", "kind": "cosim", "file": "main.rav", "args": ["15"], "realtime": 1.0},
-    {"name": "Kestrel — strong shoves (sim)", "kind": "cosim", "file": "main.rav", "args": ["15", "strong"], "realtime": 1.0},
-    {"name": "Unit tests", "kind": "test", "file": "tests/kestrel_test.rav"}
+    {
+      "name": "Kestrel — walk while being shoved (sim)",
+      "kind": "cosim",
+      "file": "main.rav",
+      "args": [
+        "30"
+      ],
+      "realtime": 1.0
+    },
+    {
+      "name": "Kestrel — a shove too far: brace and catch (sim)",
+      "kind": "cosim",
+      "file": "main.rav",
+      "args": [
+        "32",
+        "0.3",
+        "hard"
+      ],
+      "realtime": 1.0
+    },
+    {
+      "name": "Kestrel — stand and grasp (sim)",
+      "kind": "cosim",
+      "file": "stand.rav",
+      "args": [
+        "15"
+      ],
+      "realtime": 1.0
+    },
+    {
+      "name": "Unit tests",
+      "kind": "test",
+      "file": "tests/kestrel_test.rav"
+    }
   ]
 }
