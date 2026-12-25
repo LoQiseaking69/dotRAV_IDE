@@ -4,7 +4,7 @@
 
 - **LoQi from the Help menu.** **Help ▸ LoQi Workspace & Plans…** explains what LoQi adds (cloud
   Tulpa and SephOS sandboxes, encrypted team spaces, Dev Hub bounties) with its plans (Community
-  free, Pro $15/mo, Team $24/member/mo) and HermiTech support (Priority $149/mo, Premium $499/mo,
+  free, Pro $15/mo, Team $24/member/mo) and HermiTech support (Priority $149/mo,
   extra hours $95), and opens LoQi's plan page or the support page. **Help ▸ Get HermiTech
   Support…** goes straight to support. The LoQi address can be overridden with the `loqi/url`
   setting.

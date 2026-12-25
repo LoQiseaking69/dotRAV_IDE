@@ -1230,7 +1230,7 @@ class IdeWindow(QMainWindow):
                           "(formerly HermiSim).</p>"
                           f"<p>{self.runs.tc.version if self.runs.tc else 'tulpa not found'} · MuJoCo physics · "
                           "Qt for Python (PySide6, LGPLv3)</p>"
-                          "<p>© HermiTech LLC — Business Source License 1.1</p>"
+                          "<p>© HermiTech — Business Source License 1.1</p>"
                           "<p>Uses open-source components under their own licenses — Help ▸ Open-Source Licenses.</p>")
 
     # ------------------------------------------------------------------ packages

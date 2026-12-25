@@ -15,7 +15,7 @@
 #endif
 #define AppName      ".RAV IDE"
 #define AppDirName   "RAV IDE"
-#define AppPublisher "HermiTech LLC"
+#define AppPublisher "HermiTech"
 #define AppURL       "https://github.com/LoQiseaking69/.RAV_IDE"
 #define AppExe       "RAVIDE.exe"
 #define Bundle       "..\..\dist\RAVIDE"
@@ -30,7 +30,7 @@ AppPublisher={#AppPublisher}
 AppPublisherURL={#AppURL}
 AppSupportURL={#AppURL}/issues
 AppUpdatesURL={#AppURL}/releases
-AppCopyright=Copyright (C) HermiTech LLC
+AppCopyright=Copyright (C) HermiTech
 VersionInfoVersion={#AppVersion}
 VersionInfoDescription={#AppName} Setup
 DefaultDirName={autopf}\HermiTech\{#AppDirName}
