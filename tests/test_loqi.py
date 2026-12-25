@@ -14,7 +14,7 @@ def test_rejects_insecure_or_odd_addresses():
 
 def test_offer_lists_prices():
     html = offer_html()
-    for price in ("$15/mo", "$24/member/mo", "$149/mo", "$499/mo", "$95"):
+    for price in ("$15/mo", "$24/member/mo", "$149/mo", "$95"):
         assert price in html
 
 

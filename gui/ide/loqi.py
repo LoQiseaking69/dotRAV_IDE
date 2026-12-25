@@ -19,7 +19,6 @@ PLANS = (
 )
 SUPPORT = (
     ("Priority", "$149/mo", "first response within 2 business days, 2 engineering hours a month"),
-    ("Premium", "$499/mo", "first response within 1 business day, 6 engineering hours a month, a named engineer"),
 )
 
 
