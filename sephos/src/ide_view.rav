@@ -156,6 +156,7 @@ fn tool_bar(ide) {
     let ed = ide.ed
     let cs = ide.configs()
     let target = if len(cs) > 0 { cs[clamp(ide.run_sel, 0, len(cs) - 1)].name } else { "No run target" }
+    if len(target) > 27 { target = target[0..26].strip() + "…" }     # the button has room for this much
     let running = ed.run_proc != nil
     let native = ide.native_note()
     let tk = "run-target"
