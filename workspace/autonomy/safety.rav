@@ -1,5 +1,6 @@
-# Contracts the prover can check for every input. Run ▸ Prove Contracts (Ctrl+Alt+P).
-# Three of these hold; `brake_distance` and `Arm.nudge` do not, and the Proofs panel shows why.
+# Release gate: what a commercial team proves before firmware ships. Run ▸ Prove Contracts (Ctrl+Alt+P).
+# The prover checks every possible input, not a sample. Most of these hold. `brake_distance` and
+# `Arm.nudge` do not, on purpose: the Proofs panel shows the input that breaks the first one.
 const V_MAX = 1.5[m/s]
 const A_MAX = 2[m/s^2]
 

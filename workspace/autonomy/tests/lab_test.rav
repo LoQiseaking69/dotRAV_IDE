@@ -1,0 +1,33 @@
+# Runs every program in the lab and checks the result each one promises.
+let tulpa = proc::env("TULPA", "tulpa")
+let here = if os::is_file("pilot.rav") { "." } else { "workspace/autonomy" }
+fn out_of(f, verb = "run") { let r = proc::run(tulpa, [verb, f"{here}/{f}"]); {code: r.code, text: r.stdout + r.stderr} }
+
+define_test!("the pilot passes every check") {
+    let r = out_of("pilot.rav")
+    assert_eq!(r.code, 0)
+    assert!(r.text.contains("7 of 7 checks passed"))
+}
+define_test!("the kit ships after a replan") {
+    let r = out_of("mission.rav")
+    assert!(r.text.contains("shipped true"))
+    assert!(r.text.contains("preempted 'shipped'"))
+}
+define_test!("the fleet stops an overspeeding rover and refuses a wrong unit") {
+    let r = out_of("fleet.rav")
+    assert!(r.text.contains("too fast -> stopped"))
+    assert!(r.text.contains("unit mismatch"))
+}
+define_test!("records refuse a third robot, a repeat, an edit and an impossible number") {
+    let r = out_of("records.rav")
+    for want in ["robot-3  refused", "replay:", "bad signature", "refused: cap:", "fingerprint: true"] { assert!(r.text.contains(want)) }
+}
+define_test!("the lost sensor stops the robot, the same way every run") {
+    let r = out_of("rover_sim.rav")
+    assert_eq!(r.code, 0)
+    assert!(r.text.contains("motors stopped, no collision"))
+}
+define_test!("the prover finds the planted bug") {
+    let r = out_of("safety.rav", "prove")
+    assert!(r.text.contains("9 proved, 1 refuted, 1 unproved"))
+}

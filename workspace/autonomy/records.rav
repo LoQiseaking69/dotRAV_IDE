@@ -1,0 +1,57 @@
+# Fleet records: every robot signs what it did, and nobody can quietly change it afterwards.
+#   Each robot holds its own Ed25519 key. It is admitted once, by its owner, and then signs its
+#   run hours and joint cycles. The owner closes the week into one short fingerprint, and any
+#   single record can be checked against that fingerprint later: for service intervals, warranty
+#   claims, per-unit licensing or an incident review.
+# It runs on your own network and needs no outside service.
+import "std/link"
+import "std/depin" as records
+
+sim::virtual_time(true)
+link.network(latency: 2[ms], jitter: 1[ms], loss: 0.0, seed: 7)
+
+let FLEET = "acme-fleet"
+let owner = records.ephemeral("aa" * 32)
+# the most one robot can honestly report in a week: 168 hours, 500,000 joint cycles
+# this owner is licensed for two robots
+let book = records.ledger(FLEET, {run_minutes: 10080, joint_cycles: 500000}, max_devices_per_owner: 2)
+let office = link.node("office")
+records.serve_verifier(office, book)
+
+let nodes = []
+let robots = []
+for i in 1..4 {
+    nodes.push(link.node(f"robot-{i}"))
+    robots.push(records.Device(network: FLEET, owner: owner.pubkey(), id: records.ephemeral(f"0{i}" * 32),
+                               claims: {os: "sephos", tulpa: "3.8.0"}, clock: false))
+}
+link.spin_for(300[ms])
+
+print("admitting robots")
+for i in 0..3 {
+    let r = robots[i].join(nodes[i], |n| records.endorse(owner, FLEET, robots[i].pubkey(), n))
+    print(f"  {nodes[i].name}  {if r.ok { 'admitted' } else { 'refused: ' + r.reason }}")
+}
+
+print("week 0")
+fn send(i, what, amount, id) {
+    let r = robots[i].submit(nodes[i], robots[i].receipt(0, what, amount, id))
+    print(f"  {nodes[i].name}  {what} {amount}  {if r.ok { 'recorded' } else { 'refused: ' + r.reason }}")
+    r.ok
+}
+send(0, "run_minutes", 2310, "r1-shifts")
+send(0, "joint_cycles", 184200, "r1-knee-l")
+send(1, "run_minutes", 1985, "r2-shifts")
+send(1, "run_minutes", 99999, "r2-typo")
+
+let old = robots[0].receipt(0, "joint_cycles", 900, "r1-knee-r")
+robots[0].submit(nodes[0], old)
+print("  sent twice: ", robots[0].submit(nodes[0], old).reason)
+let forged = robots[1].receipt(0, "run_minutes", 60, "r2-night")
+forged.payload["amount"] = 6
+print("  edited after signing: ", robots[1].submit(nodes[1], forged).reason)
+
+let week = book.close(0)
+print(f"week closed: {week.count} records, fingerprint {str(week.root)[0..16]}...")
+let one = book.proof(0, 0)
+print("one record checked against the fingerprint:", records.merkle_verify(one.leaf, one.proof, week.root))

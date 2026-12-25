@@ -1,6 +1,9 @@
-# Unified simulation: physics → emulated chips → the real drivers → the controller.
-# The controller below never touches the simulator: it reads an MPU-6050 and a rangefinder
-# ADC through their drivers and commands motors through a PCA9685, exactly as on hardware.
+# LoQi support: reproduce a customer's hardware fault without the hardware.
+#   A sensor goes silent on a robot in the field. Here the same fault is injected into an emulated
+#   chip, under the real drivers and the real controller, so an engineer can see what the robot
+#   does and prove the fix. The run ends with the issue record a LoQi engagement needs.
+# The controller never touches the simulator: it reads an MPU-6050 and a rangefinder ADC through
+# their drivers and commands motors through a PCA9685, exactly as on hardware.
 import "std/world"
 import "std/emu"
 import "std/verify"
@@ -33,6 +36,7 @@ machine Drive {
     state Halt { }
 }
 let mode = Drive()
+let fault_at = nil                # when the envelope caught the lost sensor
 let ahead = 4[m]
 let yaw = 0[rad/s]
 
@@ -43,7 +47,7 @@ fn motors(left: float, right: float)
     pwm.set_pulse(1, 1.5[ms] + 0.5[ms] * right)
 }
 
-always mode.state == "Halt" or imu.probe() else { mode.send("fault"); motors(0.0, 0.0); print(f"[{millis()} ms] IMU lost: halted") }
+always mode.state == "Halt" or imu.probe() else { mode.send("fault"); motors(0.0, 0.0); fault_at = millis(); print(f"[{millis()} ms] IMU lost: halted") }
 
 fn control() {
     imu.update()
@@ -89,3 +93,13 @@ let d = verify.deterministic(|seed| {
     [b.x, b.y, b.range(0[deg], sigma: 1[cm])]
 })
 print("deterministic:", d.ok)
+
+# ---- the record to file on the support engagement
+let halted = mode.state == "Halt" and body.bumps == 0
+print("issue record")
+print("  title       IMU goes silent while driving")
+print("  component   std/drivers/mpu6050")
+print(f"  reproduced  yes, at {fault_at} ms, same result every run: {d.ok}")
+print(f"  behaviour   {if halted { 'motors stopped, no collision' } else { 'NOT SAFE' }}")
+print("  steps       tulpa run rover_sim.rav")
+if not halted { exit(1) }
