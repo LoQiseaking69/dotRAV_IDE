@@ -29,7 +29,7 @@ _ORBIT_SENSITIVITY = 0.3  # degrees per pixel
 _PAN_SENSITIVITY = 0.0015  # fraction of camera distance per pixel
 _ZOOM_SENSITIVITY = 0.08  # distance factor per wheel step
 
-# Empty stage: matches the look of models/morty.xml (dark sky, cyan-edged grid floor).
+# Empty stage: matches the look of models/kestrel.xml (dark sky, cyan-edged grid floor).
 STAGE_XML = """
 <mujoco model="stage">
   <visual>

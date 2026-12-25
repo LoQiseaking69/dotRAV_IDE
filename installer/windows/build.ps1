@@ -81,18 +81,17 @@ Step "Smoke test: bundled toolchain"
 $env:PYTHONIOENCODING = "utf-8"
 & dist\RAVIDE\ravide-cli.exe doctor
 if ($LASTEXITCODE) { throw "bundled doctor failed" }
-& dist\RAVIDE\ravide-cli.exe exec workspace\morty\board\motherboard.rav
+& dist\RAVIDE\ravide-cli.exe exec workspace\autonomy\safety.rav
 if ($LASTEXITCODE) { throw "bundled smoke test failed" }
 # MuJoCo's Windows renderer is a hidden GLFW window: the DLL must ship inside the bundle.
 if (-not (Get-ChildItem dist\RAVIDE\_internal\glfw -Filter "glfw3*.dll" -Recurse -ErrorAction SilentlyContinue)) {
   throw "glfw3.dll missing from the bundle - the 3-D viewport would not render"
 }
-# Full co-simulation through the frozen app: Kestrel, the default robot, standing for 2 s of sim time.
+# Full co-simulation through the frozen app: Kestrel, the default robot, standing for 2 s of sim time
+# (its 130 part meshes in models\meshes\kestrel must ship with the model).
+if (-not (Test-Path dist\RAVIDE\_internal\models\meshes\kestrel\torso_d3d6dc.stl)) { throw "Kestrel's meshes missing from the bundle" }
 & dist\RAVIDE\ravide-cli.exe run workspace\kestrel\main.rav --model models\kestrel.xml --quiet -- 2
 if ($LASTEXITCODE) { throw "bundled co-simulation failed" }
-# Morty, the legacy sample, still runs too.
-& dist\RAVIDE\ravide-cli.exe run workspace\morty\main.rav --model models\morty.xml --quiet -- 2
-if ($LASTEXITCODE) { throw "bundled Morty co-simulation failed" }
 
 $SignScript = Join-Path $PSScriptRoot "sign.ps1"
 if ($Sign) {

@@ -92,7 +92,6 @@ class WelcomePage(QScrollArea):
         for label, key, primary in [("Open Kestrel project", "kestrel", True), ("Open Gym classics", "gym", False),
                                     ("Open Autonomy lab", "autonomy", False),
                                     ("Open Firmware VM lab", "firmware_vm", False),
-                                    ("Open Morty (legacy)", "morty", False),
                                     ("New Tulpa file", "new", False),
                                     ("Open folder…", "folder", False), ("Open model…", "model", False),
                                     ("New firmware project…", "firmware", False), ("Language guide", "guide", False)]:
@@ -342,7 +341,7 @@ class IdeWindow(QMainWindow):
         self._restore_layout()
         self._start_lsp()
         self._load_default_model()
-        if project in ("kestrel", "morty"):
+        if project == "kestrel":
             project = str(userdata.workspace() / project)
         if project and Path(project).is_file():
             # launched by double-clicking a .rav/.tulpa/.tlp file: open its project (nearest
@@ -639,9 +638,7 @@ class IdeWindow(QMainWindow):
         self.tabs.setCurrentIndex(0)
 
     def _welcome_action(self, key: str) -> None:
-        if key == "morty":
-            self.open_project(str(userdata.workspace() / "morty"))
-        elif key == "autonomy":
+        if key == "autonomy":
             self.open_project(str(userdata.workspace() / "autonomy"))
             self.open_file(str(userdata.workspace() / "autonomy" / "safety.rav"))
         elif key == "firmware_vm":
@@ -837,8 +834,7 @@ class IdeWindow(QMainWindow):
     # ------------------------------------------------------------------ models
     def _load_default_model(self) -> None:
         last = self.settings.value("model/last", "")
-        for p in (last, str(userdata.models() / "kestrel.xml"), str(userdata.models() / "morty.xml"),
-                  str(userdata.models() / "starter_model.xml")):
+        for p in (last, str(userdata.models() / "kestrel.xml"), str(userdata.models() / "starter_model.xml")):
             if p and Path(p).is_file():
                 self._load_model(p)
                 return

@@ -8,6 +8,8 @@ rebrand) so sample projects can write weights, VCDs and netlists.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import shutil
 import sys
@@ -56,7 +58,61 @@ def base() -> Path:
             for item in src.iterdir():
                 if not (dst / item.name).exists():
                     _copy_into_place(item, dst / item.name)
+    if (ROOT / "models").is_dir() and (dest / "models").is_dir():
+        refresh_shipped_models(ROOT / "models", dest / "models")
     return dest
+
+
+def _sha(p: Path) -> str:
+    return hashlib.sha256(p.read_bytes()).hexdigest()
+
+
+def refresh_shipped_models(src: Path, dst: Path) -> None:
+    """Bring the user's copies of the shipped models up to date, without losing their edits.
+
+    The models were copied out once, so an update to a shipped robot (Kestrel's CAD meshes, say)
+    never reached an existing install. ``.shipped.json`` beside them records what was last
+    shipped: a copy that still matches it is the user's untouched copy and is replaced by the new
+    one. A copy made before that record existed, or one the user edited, is moved to
+    ``.ravide-backup/`` first, so nothing they wrote is lost. Files new in this version (a mesh
+    folder) are added.
+    """
+    rec_path = dst / ".shipped.json"
+    try:
+        rec = json.loads(rec_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        rec = {}
+    changed = False
+    for f in sorted(src.rglob("*")):
+        if not f.is_file() or "__pycache__" in f.parts or f.name.startswith("."):
+            continue
+        rel = f.relative_to(src).as_posix()
+        out = dst / rel
+        try:
+            new = _sha(f)
+            if out.exists():
+                old = _sha(out)
+                if old == new:
+                    if rec.get(rel) != new:
+                        rec[rel], changed = new, True
+                    continue
+                if rec.get(rel) != old:
+                    # edited by the user, or copied out before the record existed: keep it aside
+                    keep = dst / ".ravide-backup" / rel
+                    keep.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(out, keep)
+            out.parent.mkdir(parents=True, exist_ok=True)
+            tmp = out.with_name(f".{out.name}.new-{os.getpid()}")
+            shutil.copy2(f, tmp)
+            os.replace(tmp, out)
+            rec[rel], changed = new, True
+        except OSError as e:
+            print(f".RAV IDE: could not update {out}: {e}", file=sys.stderr)
+    if changed:
+        try:
+            rec_path.write_text(json.dumps(rec, indent=1, sort_keys=True), encoding="utf-8")
+        except OSError as e:
+            print(f".RAV IDE: could not write {rec_path}: {e}", file=sys.stderr)
 
 
 def _copy_into_place(src: Path, dst: Path) -> None:

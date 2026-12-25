@@ -77,7 +77,7 @@ Name: "en"; MessagesFile: "compiler:Default.isl"
 
 [Messages]
 en.WelcomeLabel1=Welcome to [name]
-en.WelcomeLabel2=This will install [name/ver] — the simulation suite and IDE for Tulpa.%n%nWrite robot software with physical units, contracts and state machines, then fly it against MuJoCo physics, cycle-accurate RTL models and real hardware.%n%nIncludes the Tulpa toolchain (compiler, VM, LSP, std/ libraries) and the Morty bipedal humanoid sample.
+en.WelcomeLabel2=This will install [name/ver] — the simulation suite and IDE for Tulpa.%n%nWrite robot software with physical units, contracts and state machines, then fly it against MuJoCo physics, cycle-accurate RTL models and real hardware.%n%nIncludes the Tulpa toolchain (compiler, VM, LSP, std/ libraries) and the Kestrel humanoid sample.
 en.FinishedHeadingLabel=.RAV IDE is ready
 en.FinishedLabel=[name] has been installed. Your editable projects live in Documents\RAV IDE (or your existing Documents\HermiSim folder).
 

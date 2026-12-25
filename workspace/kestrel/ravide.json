@@ -5,7 +5,7 @@
   "entry": "main.rav",
   "run_configurations": [
     {"name": "Kestrel — balance under shoves (sim)", "kind": "cosim", "file": "main.rav", "args": ["15"], "realtime": 1.0},
-    {"name": "Kestrel — Morty's full shoves (sim)", "kind": "cosim", "file": "main.rav", "args": ["15", "strong"], "realtime": 1.0},
+    {"name": "Kestrel — strong shoves (sim)", "kind": "cosim", "file": "main.rav", "args": ["15", "strong"], "realtime": 1.0},
     {"name": "Unit tests", "kind": "test", "file": "tests/kestrel_test.rav"}
   ]
 }

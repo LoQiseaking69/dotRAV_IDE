@@ -10,7 +10,7 @@ from physics_engine.exceptions import ModelLoadError  # noqa: E402
 ROOT = Path(__file__).resolve().parents[1]
 
 
-@pytest.mark.parametrize("model", ["starter_model.xml", "kestrel.xml", "morty.xml"])
+@pytest.mark.parametrize("model", ["starter_model.xml", "kestrel.xml"])
 def test_models_load_and_step(model):
     e = PhysicsEngine()
     e.load_model_from_path(str(ROOT / "models" / model))
@@ -36,11 +36,18 @@ def test_kestrel_shape():
         assert f"{j}_motor" in names
 
 
-def test_morty_shape():
+def test_kestrel_draws_its_cad_parts_over_simple_physics():
+    import mujoco
     e = PhysicsEngine()
-    e.load_model_from_path(str(ROOT / "models" / "morty.xml"))
-    assert e.model.nu == 18          # 12 leg + 6 arm actuators
-    assert e.model.nsensor >= 60
+    e.load_model_from_path(str(ROOT / "models" / "kestrel.xml"))
+    m = e.model
+    assert m.nmesh == 130            # one mesh per body and colour, from the 3D Builds CAD parts
+    meshes = [g for g in range(m.ngeom) if m.geom_type[g] == mujoco.mjtGeom.mjGEOM_MESH]
+    assert len(meshes) == 130
+    assert all(m.geom_contype[g] == 0 and m.geom_conaffinity[g] == 0 for g in meshes)   # drawn only
+    touching = [g for g in range(m.ngeom) if m.geom_contype[g] or m.geom_conaffinity[g]]
+    assert len(touching) == 20       # the floor, 4 soles and 15 simple shapes
+    assert abs(sum(m.body_mass) - 73.123) < 1e-3
 
 
 def test_bad_paths():
