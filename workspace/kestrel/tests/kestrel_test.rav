@@ -15,6 +15,12 @@ define_test!(light_arm_joints_get_low_gains, {
     assert kestrel.gains("left_toe_motor")[0] == 8.0
 })
 
+define_test!(neck_and_wrist_servos_get_gains_they_can_hold, {
+    assert kestrel.gains("neck_z_motor")[0] * 0.5 < 10.6
+    assert kestrel.gains("left_wrist_y_motor")[0] * 0.5 < 4.1
+    assert kestrel.gains("waist_y_motor")[0] == kestrel.gains("waist_z_motor")[0]
+})
+
 define_test!(level_quaternion_gives_zero_roll_and_pitch, {
     let r = kestrel.rpy([1.0, 0.0, 0.0, 0.0])
     assert abs(r[0]) < 1e-12 and abs(r[1]) < 1e-12 and abs(r[2]) < 1e-12
